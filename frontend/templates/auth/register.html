@@ -1,0 +1,108 @@
+{% extends 'base.html' %}
+{% block title %}Create account · NeuroSQL{% endblock %}
+{% block head %}{% include 'auth/_auth_styles.html' %}{% endblock %}
+{% block body %}
+<div class="auth-shell">
+  {% include 'auth/_brand_panel.html' %}
+
+  <main class="auth-main">
+    <div class="auth-box">
+      <a href="/" class="auth-mobile-logo" aria-label="NeuroSQL home">
+        <span class="brand-mark"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
+        <span class="auth-mobile-name">NeuroSQL</span>
+      </a>
+
+      <div class="card auth-card">
+        <h1 class="auth-title">Create your account</h1>
+        <p class="auth-subtitle">A sample database is included so you can start querying right away.</p>
+
+        <form id="registerForm" class="stack" novalidate>
+          <div class="field">
+            <label class="label" for="username">Username</label>
+            <input type="text" id="username" name="username" required autocomplete="username" placeholder="janedoe" class="input"
+                   pattern="[A-Za-z0-9_.\-]{3,80}" />
+            <p class="hint">3–80 characters: letters, numbers, . _ or -</p>
+          </div>
+          <div class="field">
+            <label class="label" for="email">Email</label>
+            <input type="email" id="email" name="email" required autocomplete="email" placeholder="you@example.com" class="input" />
+          </div>
+          <div class="field">
+            <label class="label" for="password">Password</label>
+            <div class="pw-wrap">
+              <input type="password" id="password" name="password" required minlength="8" autocomplete="new-password" placeholder="Create a password" class="input" aria-describedby="pwHint" />
+              <button type="button" class="pw-toggle" aria-label="Show password" aria-pressed="false" data-target="password">
+                <svg class="eye-open" width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.46 12C3.73 7.94 7.52 5 12 5s8.27 2.94 9.54 7c-1.27 4.06-5.06 7-9.54 7s-8.27-2.94-9.54-7z"/></svg>
+                <svg class="eye-closed" width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24" hidden><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13.88 18.83A10.05 10.05 0 0112 19c-4.48 0-8.27-2.94-9.54-7a9.97 9.97 0 012.3-3.8M9.88 9.88a3 3 0 104.24 4.24M9.88 9.88L4 4m5.88 5.88l4.24 4.24M14.12 14.12L20 20M6.1 6.1A9.96 9.96 0 0112 5c4.48 0 8.27 2.94 9.54 7a10.02 10.02 0 01-4.13 5.36"/></svg>
+              </button>
+            </div>
+            <p class="hint" id="pwHint">At least 8 characters</p>
+          </div>
+          <div class="field">
+            <label class="label" for="confirmPassword">Confirm password</label>
+            <input type="password" id="confirmPassword" required autocomplete="new-password" placeholder="Repeat your password" class="input" />
+            <p class="field-error" id="confirmError" hidden>Passwords don't match.</p>
+          </div>
+
+          {% with messages = get_flashed_messages() %}
+          <div id="regError" class="alert alert-error" role="alert" {% if not messages %}hidden{% endif %}>{% if messages %}{{ messages[-1] }}{% endif %}</div>
+          {% endwith %}
+
+          <button type="submit" class="btn btn-primary btn-lg btn-block" id="regBtn">Create account</button>
+        </form>
+      </div>
+
+      <p class="auth-switch">Already have an account? <a href="/login">Sign in</a></p>
+    </div>
+  </main>
+</div>
+{% endblock %}
+{% block scripts %}
+{% include 'auth/_auth_scripts.html' %}
+<script>
+const USERNAME_RE = /^[A-Za-z0-9_.-]{3,80}$/;
+const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[A-Za-z]{2,}$/;
+
+document.addEventListener('DOMContentLoaded', () => document.getElementById('username').focus());
+
+function checkConfirm() {
+  const pw = document.getElementById('password').value;
+  const confirm = document.getElementById('confirmPassword');
+  const mismatch = confirm.value.length > 0 && confirm.value !== pw;
+  document.getElementById('confirmError').hidden = !mismatch;
+  confirm.classList.toggle('invalid', mismatch);
+  return !mismatch && confirm.value.length > 0;
+}
+document.getElementById('confirmPassword').addEventListener('input', checkConfirm);
+document.getElementById('password').addEventListener('input', () => {
+  if (document.getElementById('confirmPassword').value) checkConfirm();
+});
+
+document.getElementById('registerForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const btn = document.getElementById('regBtn');
+  const username = document.getElementById('username').value.trim();
+  const email = document.getElementById('email').value.trim();
+  const password = document.getElementById('password').value;
+  const confirm = document.getElementById('confirmPassword').value;
+
+  let problem = null, focusId = null;
+  if (!USERNAME_RE.test(username)) { problem = 'Username must be 3–80 characters: letters, numbers, . _ or -'; focusId = 'username'; }
+  else if (!EMAIL_RE.test(email)) { problem = 'Please enter a valid email address.'; focusId = 'email'; }
+  else if (password.length < 8) { problem = 'Password must be at least 8 characters.'; focusId = 'password'; }
+  else if (password !== confirm) { checkConfirm(); problem = "Passwords don't match."; focusId = 'confirmPassword'; }
+  if (problem) { showAuthError('regError', problem); document.getElementById(focusId).focus(); return; }
+
+  hideAuthError('regError');
+  setButtonLoading(btn, true, 'Creating account…');
+  try {
+    const { data } = await apiJson('/register', { method: 'POST', body: JSON.stringify({ username, email, password }) });
+    if (data.success) { window.location.href = data.redirect; return; }
+    showAuthError('regError', data.message || 'Registration failed');
+  } catch (err) {
+    showAuthError('regError', 'Could not reach the server. Please try again.');
+  }
+  setButtonLoading(btn, false);
+});
+</script>
+{% endblock %}

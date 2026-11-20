@@ -1,0 +1,236 @@
+{% extends 'base.html' %}
+{% block title %}Dashboard · NeuroSQL{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Overview</p>
+        <h1 class="page-title">Dashboard</h1>
+        <p class="page-subtitle" id="activeConnLine">Your query activity at a glance.</p>
+      </div>
+      <div class="page-actions">
+        <a href="/connections" class="btn btn-secondary">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7"/></svg>
+          Connections
+        </a>
+        <a href="/query" class="btn btn-primary">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          New query
+        </a>
+      </div>
+    </div>
+
+    <!-- Stat cards -->
+    <div class="grid grid-4" style="margin-bottom:16px;">
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-label">Total queries</span>
+          <span class="icon-tile tone-accent"><svg width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3M5 20h14a2 2 0 002-2V6a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"/></svg></span>
+        </div>
+        <div class="stat-value" id="totalQueries">–</div>
+        <div class="stat-foot" id="totalFoot">&nbsp;</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-label">Success rate</span>
+          <span class="icon-tile tone-success"><svg width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span>
+        </div>
+        <div class="stat-value" id="successRate">–</div>
+        <div class="stat-foot" id="successFoot">&nbsp;</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-label">Avg. execution time</span>
+          <span class="icon-tile tone-warning"><svg width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg></span>
+        </div>
+        <div class="stat-value" id="avgTime">–</div>
+        <div class="stat-foot">Successful queries only</div>
+      </div>
+      <div class="card stat-card">
+        <div class="stat-top">
+          <span class="stat-label">Connections</span>
+          <span class="icon-tile tone-neutral"><svg width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/></svg></span>
+        </div>
+        <div class="stat-value" id="connections">–</div>
+        <div class="stat-foot"><a href="/connections">Manage connections</a></div>
+      </div>
+    </div>
+
+    <!-- Charts -->
+    <div class="grid grid-main-side" style="margin-bottom:16px;">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Query activity</h2>
+            <p class="card-subtitle">Queries run per day, last 14 days</p>
+          </div>
+        </div>
+        <div class="card-body" style="height:260px;"><canvas id="activityChart" aria-label="Queries per day"></canvas></div>
+      </section>
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Outcome</h2>
+            <p class="card-subtitle">Successful vs. failed</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div style="position:relative;height:180px;">
+            <canvas id="statusChart" aria-label="Successful vs failed queries"></canvas>
+            <div id="statusCenter" style="position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;pointer-events:none;">
+              <div class="stat-value" style="font-size:22px;" id="statusCenterValue">–</div>
+              <div class="xs muted">success</div>
+            </div>
+          </div>
+          <div class="stack-sm" style="margin-top:16px;">
+            <div class="row-between small"><span class="row"><span class="dot dot-success"></span>Successful</span><span class="strong" id="successfulQueries">–</span></div>
+            <div class="row-between small"><span class="row"><span class="dot dot-error"></span>Failed</span><span class="strong" id="failedQueries">–</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Lists -->
+    <div class="grid grid-2">
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Recent queries</h2>
+          <a href="/history" class="card-link">View all</a>
+        </div>
+        <div id="recentQueries" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+      </section>
+      <section class="card">
+        <div class="card-header">
+          <h2 class="card-title">Recent activity</h2>
+          <span class="badge badge-neutral">Audit log</span>
+        </div>
+        <div id="auditLogs" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+      </section>
+    </div>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+let dashData = null, activityChart = null, statusChart = null;
+
+const AUDIT_LABELS = {
+  DB_CONNECT: 'Connected', DB_ACTIVATE: 'Activated', DB_DELETE: 'Deleted connection', DB_UPDATE: 'Updated connection',
+  LOGIN: 'Signed in', LOGOUT: 'Signed out', REGISTER: 'Account created', QUERY_EXECUTED: 'Query run',
+  SAVE_QUERY: 'Saved a query', SHARE_CONNECTION: 'Shared a connection'
+};
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadDashboard();
+  loadAuditLogs();
+  loadActiveConnection();
+});
+window.addEventListener('themechange', () => { if (dashData) renderCharts(dashData); });
+
+async function loadActiveConnection() {
+  const { ok, data } = await apiJson('/api/connections');
+  if (!ok || !Array.isArray(data)) return;
+  const active = data.find(c => c.is_active);
+  const line = document.getElementById('activeConnLine');
+  line.innerHTML = active
+    ? `Active connection: <span class="strong">${esc(active.name)}</span>`
+    : `No active connection. <a href="/connections">Connect a database</a> to start querying.`;
+}
+
+async function loadDashboard() {
+  const { ok, data } = await apiJson('/api/dashboard/stats');
+  if (!ok) { reportError(data, 'Could not load dashboard stats'); return; }
+  dashData = data;
+
+  countTo(document.getElementById('totalQueries'), data.total_queries || 0);
+  if (data.total_queries) countTo(document.getElementById('successRate'), data.success_rate || 0, '%', 1);
+  else document.getElementById('successRate').textContent = '–';
+  countTo(document.getElementById('connections'), data.connections || 0);
+  document.getElementById('avgTime').textContent = data.avg_execution_time ? `${data.avg_execution_time}s` : '–';
+  document.getElementById('successfulQueries').textContent = (data.successful_queries || 0).toLocaleString();
+  document.getElementById('failedQueries').textContent = (data.failed_queries || 0).toLocaleString();
+  document.getElementById('statusCenterValue').textContent = data.total_queries ? `${data.success_rate}%` : '–';
+
+  const week = (data.activity || []).slice(-7).reduce((n, d) => n + d.count, 0);
+  document.getElementById('totalFoot').textContent = `${week} in the last 7 days`;
+  document.getElementById('successFoot').textContent = `${data.successful_queries || 0} of ${data.total_queries || 0} succeeded`;
+
+  renderRecent(data.recent_queries || []);
+  renderCharts(data);
+}
+
+function renderRecent(items) {
+  const el = document.getElementById('recentQueries');
+  if (!items.length) {
+    el.innerHTML = `<div class="empty-state">
+      <span class="icon-tile tone-accent"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3"/></svg></span>
+      <p class="title">No queries yet</p><p class="desc">Ask a question in plain English and it will show up here.</p>
+      <a href="/query" class="btn btn-primary btn-sm">Run your first query</a></div>`;
+    return;
+  }
+  el.innerHTML = items.map(q => `
+    <div class="list-item clickable" onclick="location.href='/history'" title="${esc(fullDate(q.created_at))}">
+      <span class="dot ${q.status === 'success' ? 'dot-success' : 'dot-error'}"></span>
+      <div class="grow">
+        <div class="list-title truncate">${esc(q.natural_language)}</div>
+        <div class="list-meta">${esc(timeAgo(q.created_at))}${q.row_count != null ? ` · ${q.row_count} rows` : ''}</div>
+      </div>
+      <span class="badge ${q.status === 'success' ? 'badge-success' : 'badge-error'}">${q.status === 'success' ? 'Success' : 'Failed'}</span>
+    </div>`).join('');
+}
+
+function renderCharts(data) {
+  const accent = cssVar('--accent'), success = cssVar('--success'), danger = cssVar('--danger');
+  const activity = data.activity || [];
+  const labels = activity.map(d => new Date(d.date + 'T00:00:00').toLocaleDateString(undefined, { day: 'numeric', month: 'short' }));
+
+  if (activityChart) activityChart.destroy();
+  activityChart = new Chart(document.getElementById('activityChart'), {
+    type: 'bar',
+    data: { labels, datasets: [{ label: 'Queries', data: activity.map(d => d.count), backgroundColor: accent, borderRadius: 4, maxBarThickness: 28 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { display: false } },
+      scales: {
+        y: { beginAtZero: true, ticks: { precision: 0 }, grid: { color: cssVar('--border') }, border: { display: false } },
+        x: { grid: { display: false }, border: { color: cssVar('--border') } }
+      }
+    }
+  });
+
+  const total = data.total_queries || 0;
+  if (statusChart) statusChart.destroy();
+  statusChart = new Chart(document.getElementById('statusChart'), {
+    type: 'doughnut',
+    data: {
+      labels: ['Successful', 'Failed'],
+      datasets: [{
+        data: total ? [data.successful_queries, data.failed_queries] : [1],
+        backgroundColor: total ? [success, danger] : [cssVar('--surface-3')],
+        borderColor: cssVar('--surface'), borderWidth: 3, hoverOffset: 4
+      }]
+    },
+    options: { responsive: true, maintainAspectRatio: false, cutout: '76%', plugins: { legend: { display: false }, tooltip: { enabled: !!total } } }
+  });
+}
+
+async function loadAuditLogs() {
+  const { ok, data } = await apiJson('/api/dashboard/audit-logs');
+  const el = document.getElementById('auditLogs');
+  if (!ok || !Array.isArray(data) || !data.length) {
+    el.innerHTML = `<div class="empty-state"><p class="title">No activity yet</p><p class="desc">Connections, sign-ins and other account events appear here.</p></div>`;
+    return;
+  }
+  el.innerHTML = data.slice(0, 6).map(l => `
+    <div class="list-item" title="${esc(fullDate(l.created_at))}">
+      <div class="grow">
+        <div class="list-title truncate">${esc(l.details || AUDIT_LABELS[l.action] || l.action)}</div>
+        <div class="list-meta">${esc(AUDIT_LABELS[l.action] || l.action)} · ${esc(timeAgo(l.created_at))}</div>
+      </div>
+    </div>`).join('');
+}
+</script>
+{% endblock %}

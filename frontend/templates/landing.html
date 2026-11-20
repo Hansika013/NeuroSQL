@@ -1,0 +1,1195 @@
+{% extends 'base.html' %}
+{% block title %}NeuroSQL · Query your database in plain English{% endblock %}
+{% block head %}
+<script>
+  /* Hide animated elements only when we will actually animate them. If a CDN
+     fails or the visitor prefers reduced motion, everything stays visible. */
+  (function () {
+    var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!reduce) document.documentElement.classList.add('anim');
+    // Safety net: never leave content hidden if the animation libraries fail.
+    setTimeout(function () { if (!window.__landingReady) document.documentElement.classList.remove('anim'); }, 3500);
+  })();
+</script>
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  } }
+</script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/lenis@1.3.4/dist/lenis.css">
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/gsap.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrollTrigger.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/SplitText.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/gsap@3.13.0/dist/ScrambleTextPlugin.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/lenis@1.3.4/dist/lenis.min.js" defer></script>
+<script src="https://cdn.jsdelivr.net/npm/motion@12.23.12/dist/motion.js" defer></script>
+<style>
+  html:not(.lenis) { scroll-behavior: smooth; }
+  body { overflow-x: hidden; overflow-x: clip; }
+  section[id] { scroll-margin-top: 88px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  @media (max-width: 640px) { .wrap { padding: 0 16px; } }
+  .glow-accent { --g: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+  /* Elements revealed by JS start hidden only under html.anim */
+  .anim [data-reveal] { opacity: 0; }
+  .anim .hero-title, .anim .hero-copy > *:not(.hero-title) { opacity: 0; }
+
+  /* ───────── Scroll progress ───────── */
+  #scroll-progress { position: fixed; top: 0; left: 0; right: 0; height: 2px; background: var(--accent); transform-origin: 0 50%; transform: scaleX(0); z-index: 80; }
+
+  /* ───────── Nav ───────── */
+  .l-nav { position: fixed; top: 14px; left: 0; right: 0; z-index: 60; pointer-events: none; transition: transform .35s cubic-bezier(.16,1,.3,1); }
+  .l-nav.hidden { transform: translateY(-130%); }
+  .l-nav-inner {
+    pointer-events: auto; max-width: 1180px; margin: 0 auto; height: 60px; padding: 0 10px 0 18px;
+    display: flex; align-items: center; gap: 16px; border-radius: 16px; border: 1px solid transparent;
+    transition: background-color .3s, border-color .3s, box-shadow .3s, max-width .45s cubic-bezier(.16,1,.3,1);
+  }
+  .l-nav.scrolled .l-nav-inner {
+    max-width: 980px; background: color-mix(in srgb, var(--surface) 78%, transparent);
+    backdrop-filter: saturate(160%) blur(14px); -webkit-backdrop-filter: saturate(160%) blur(14px);
+    border-color: var(--border); box-shadow: var(--shadow-md);
+  }
+  @media (max-width: 1220px) { .l-nav-inner { margin: 0 16px; } }
+  .l-logo { display: flex; align-items: center; gap: 10px; color: var(--text); font-weight: 700; font-size: 16px; letter-spacing: -0.01em; }
+  .l-logo:hover { text-decoration: none; }
+  .l-links { display: flex; gap: 4px; margin-left: 12px; position: relative; }
+  .l-links a { position: relative; z-index: 1; font-size: 14px; font-weight: 500; color: var(--text-2); padding: 7px 12px; border-radius: 9px; transition: color .2s; }
+  .l-links a:hover, .l-links a.active { color: var(--text); text-decoration: none; }
+  .l-links .pill { position: absolute; z-index: 0; top: 0; height: 100%; border-radius: 9px; background: var(--surface-3); opacity: 0; transition: opacity .2s; pointer-events: none; }
+  .l-nav-actions { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  @media (max-width: 860px) { .l-links { display: none; } }
+  @media (max-width: 480px) { .l-signin { display: none; } }
+
+  /* ───────── Hero ───────── */
+  .hero { position: relative; padding: 150px 0 40px; overflow: hidden; isolation: isolate; }
+  .hero-bg { position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+  .hero-grid-lines {
+    position: absolute; inset: -1px;
+    background-image: linear-gradient(var(--border) 1px, transparent 1px), linear-gradient(90deg, var(--border) 1px, transparent 1px);
+    background-size: 56px 56px;
+    mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 30%, transparent 75%);
+    -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 30%, #000 30%, transparent 75%);
+    opacity: .7;
+  }
+  .blob { position: absolute; border-radius: 50%; filter: blur(70px); opacity: .55; }
+  .blob-a { width: 520px; height: 520px; left: -120px; top: 40px; background: color-mix(in srgb, var(--accent) 30%, transparent); }
+  .blob-b { width: 460px; height: 460px; right: -120px; top: 220px; background: color-mix(in srgb, #0d9488 24%, transparent); }
+  :root[data-theme="dark"] .blob { opacity: .45; }
+  /* 3D scene: faded out behind the headline so text always sits on a calm area */
+  .hero-3d {
+    position: absolute; inset: 0; opacity: 0; transition: opacity 1.4s ease;
+    mask-image: radial-gradient(ellipse 36% 42% at 50% 30%, transparent 0%, transparent 55%, rgba(0,0,0,.3) 75%, #000 100%);
+    -webkit-mask-image: radial-gradient(ellipse 36% 42% at 50% 30%, transparent 0%, transparent 55%, rgba(0,0,0,.3) 75%, #000 100%);
+  }
+  .hero-3d.ready { opacity: 1; }
+  @media (max-width: 760px) { .hero-3d { display: none; } }
+  .spotlight {
+    position: absolute; inset: 0;
+    background: radial-gradient(600px circle at var(--sx, 50%) var(--sy, 20%), color-mix(in srgb, var(--accent) 12%, transparent), transparent 60%);
+  }
+
+  .hero-copy { text-align: center; max-width: 860px; margin: 0 auto; }
+  .hero-kicker {
+    display: inline-flex; align-items: center; gap: 8px; height: 32px; padding: 0 6px 0 6px; border-radius: 999px;
+    background: var(--surface); border: 1px solid var(--border); box-shadow: var(--shadow-sm); font-size: 13px; color: var(--text-2);
+  }
+  .hero-kicker .tag { background: var(--accent); color: #fff; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 999px; }
+  .hero-kicker .arrow { color: var(--text-3); margin-right: 4px; }
+  .hero-title {
+    font-size: clamp(40px, 7vw, 80px); line-height: 1.02; font-weight: 700; letter-spacing: -0.045em; color: var(--text);
+    margin: 22px 0 22px; text-wrap: balance;
+  }
+  .hero-title .accent { color: var(--accent); }
+  .hero-lead { font-size: clamp(16px, 1.6vw, 19px); line-height: 1.6; color: var(--text-2); max-width: 620px; margin: 0 auto; text-wrap: pretty; }
+  .hero-ctas { display: flex; justify-content: center; gap: 12px; flex-wrap: wrap; margin-top: 32px; }
+  .btn-xl { height: 50px; padding: 0 24px; font-size: 15px; border-radius: 12px; }
+  .hero-note { font-size: 13px; color: var(--text-3); margin-top: 18px; }
+  .hero-note svg { display: inline; vertical-align: -2px; margin-right: 5px; }
+
+  /* Product window */
+  .stage { perspective: 1400px; margin-top: 64px; }
+  .window {
+    max-width: 1020px; margin: 0 auto; border-radius: 18px; background: var(--surface); border: 1px solid var(--border);
+    box-shadow: 0 40px 100px -20px rgba(15,23,42,.28), 0 0 0 1px color-mix(in srgb, var(--accent) 8%, transparent);
+    transform-style: preserve-3d; transform-origin: 50% 0%; overflow: hidden; will-change: transform;
+  }
+  :root[data-theme="dark"] .window { box-shadow: 0 40px 120px -20px rgba(0,0,0,.7), 0 0 0 1px color-mix(in srgb, var(--accent) 18%, transparent); }
+  .window-bar { display: flex; align-items: center; gap: 7px; padding: 12px 16px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .window-bar i { width: 11px; height: 11px; border-radius: 50%; display: block; background: var(--border-strong); }
+  .window-bar .url { margin: 0 auto; font-size: 12px; color: var(--text-3); background: var(--surface); border: 1px solid var(--border); padding: 3px 14px; border-radius: 7px; font-family: 'JetBrains Mono', monospace; }
+  .window-body { display: grid; grid-template-columns: 190px minmax(0, 1fr); min-height: 440px; }
+  @media (max-width: 760px) { .window-body { grid-template-columns: minmax(0, 1fr); } .w-side { display: none !important; } }
+  .w-side { border-right: 1px solid var(--border); padding: 14px 10px; display: flex; flex-direction: column; gap: 2px; background: var(--surface-2); }
+  .w-side .t { font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .08em; color: var(--text-3); padding: 8px 8px 6px; }
+  .w-side .tbl { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 7px; font-family: 'JetBrains Mono', monospace; font-size: 12px; color: var(--text-2); }
+  .w-side .tbl.hot { background: var(--accent-soft); color: var(--accent-text); }
+  .w-main { padding: 20px; display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+  .ask-box { display: flex; align-items: center; gap: 10px; border: 1px solid var(--border-strong); border-radius: 12px; padding: 10px 10px 10px 14px; background: var(--surface); }
+  .ask-box .q { flex: 1; font-size: 15px; color: var(--text); min-height: 22px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .ask-box .caret { display: inline-block; width: 2px; height: 1.05em; background: var(--accent); vertical-align: -3px; margin-left: 1px; animation: blink 1s steps(1) infinite; }
+  @keyframes blink { 50% { opacity: 0; } }
+  .ask-box .run { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 600; display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .status-line { display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: var(--text-3); height: 18px; }
+  .status-line .spinner { width: 13px; height: 13px; color: var(--accent); }
+  .demo-sql { min-height: 124px; font-size: 12.5px; line-height: 1.8; position: relative; }
+  .demo-sql .ln { display: block; overflow: hidden; }
+  .demo-sql .ln > span { display: inline-block; }
+  .kw { color: var(--accent-text); font-weight: 600; }
+  .fn { color: var(--success-text); }
+  .lit { color: var(--warning-text); }
+  .cm { color: var(--text-3); font-style: italic; }
+  .demo-badges { display: flex; gap: 6px; flex-wrap: wrap; min-height: 22px; }
+  .demo-results { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 14px; }
+  @media (max-width: 760px) { .demo-results { grid-template-columns: minmax(0, 1fr); } .demo-chart { display: none; } }
+  .mini-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  .mini-table th { text-align: left; font-size: 10.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-3); padding: 7px 10px; border-bottom: 1px solid var(--border); background: var(--surface-2); }
+  .mini-table td { padding: 7px 10px; border-bottom: 1px solid var(--border); color: var(--text); white-space: nowrap; }
+  .mini-table tr:last-child td { border-bottom: 0; }
+  .mini-table .num { text-align: right; font-variant-numeric: tabular-nums; }
+  .demo-chart { border: 1px solid var(--border); border-radius: 10px; padding: 12px; display: flex; align-items: flex-end; gap: 8px; height: 188px; align-self: start; }
+  .demo-chart .bar { flex: 1; background: var(--accent); border-radius: 4px 4px 0 0; transform-origin: 50% 100%; opacity: .9; }
+  .demo-chart .bar:nth-child(even) { opacity: .65; }
+
+  /* ───────── Logo strip ───────── */
+  .strip { padding: 56px 0 24px; text-align: center; }
+  .strip .lbl { font-size: 12.5px; color: var(--text-3); margin-bottom: 18px; }
+  .strip .items { display: flex; justify-content: center; gap: 44px; flex-wrap: wrap; }
+  .strip .item { display: flex; align-items: center; gap: 9px; font-size: 17px; font-weight: 600; color: var(--text-2); letter-spacing: -0.01em; }
+  .strip .item svg { color: var(--text-3); }
+
+  /* ───────── Sections ───────── */
+  .section { padding: 110px 0; position: relative; }
+  @media (max-width: 640px) { .section { padding: 72px 0; } }
+  .section-head { max-width: 680px; margin: 0 auto 56px; text-align: center; }
+  .section-head h2 { font-size: clamp(30px, 4.4vw, 48px); line-height: 1.08; font-weight: 700; letter-spacing: -0.035em; color: var(--text); margin-top: 12px; text-wrap: balance; }
+  .section-head p { font-size: 17px; color: var(--text-2); margin-top: 16px; line-height: 1.6; text-wrap: pretty; }
+  .eyebrow-pill { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--accent-text); background: var(--accent-soft); border: 1px solid var(--accent-soft-border); padding: 5px 11px; border-radius: 999px; }
+
+  /* ───────── Bento features ───────── */
+  .bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
+  .bento .span-2 { grid-column: span 2; }
+  @media (max-width: 960px) { .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+  @media (max-width: 640px) { .bento { grid-template-columns: minmax(0, 1fr); } .bento .span-2 { grid-column: auto; } }
+  .tile {
+    position: relative; padding: 26px; border-radius: 18px; background: var(--surface); border: 1px solid var(--border);
+    overflow: hidden; isolation: isolate; min-height: 240px; display: flex; flex-direction: column;
+  }
+  .tile::before {
+    content: ''; position: absolute; inset: 0; z-index: -1; opacity: 0; transition: opacity .3s;
+    background: radial-gradient(420px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 10%, transparent), transparent 55%);
+  }
+  .tile::after {
+    content: ''; position: absolute; inset: 0; border-radius: inherit; padding: 1px; pointer-events: none; opacity: 0; transition: opacity .3s;
+    background: radial-gradient(300px circle at var(--mx, 50%) var(--my, 50%), color-mix(in srgb, var(--accent) 65%, transparent), transparent 60%);
+    -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  }
+  .tile:hover::before, .tile:hover::after { opacity: 1; }
+  .tile h3 { font-size: 18px; font-weight: 600; letter-spacing: -0.015em; color: var(--text); margin-top: 16px; }
+  .tile p { font-size: 14.5px; color: var(--text-2); line-height: 1.6; margin-top: 6px; max-width: 460px; }
+  .tile .visual { margin-top: auto; padding-top: 22px; }
+
+  .scramble-box { border: 1px solid var(--border); background: var(--code-bg); border-radius: 12px; padding: 14px 16px; font-family: 'JetBrains Mono', monospace; font-size: 13px; color: var(--code-text); }
+  .scramble-box .q { font-family: 'Inter', sans-serif; color: var(--text-2); font-size: 13.5px; margin-bottom: 8px; display: flex; gap: 8px; align-items: center; }
+  .checks { display: flex; flex-direction: column; gap: 8px; }
+  .check { display: flex; align-items: center; gap: 10px; font-size: 13.5px; color: var(--text-2); }
+  .check .ok { width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center; background: var(--success-soft); color: var(--success-text); border: 1px solid var(--success-border); }
+  .cost { display: flex; flex-direction: column; gap: 10px; }
+  .cost .r { display: grid; grid-template-columns: 76px minmax(0, 1fr) 44px; align-items: center; gap: 10px; font-size: 12.5px; color: var(--text-3); }
+  .cost .track { height: 8px; border-radius: 99px; background: var(--surface-3); overflow: hidden; }
+  .cost .fill { height: 100%; border-radius: 99px; transform-origin: 0 50%; }
+  .cost .before .fill { background: var(--border-strong); width: 100%; }
+  .cost .after .fill { background: var(--success); width: 34%; }
+  .bars { display: flex; align-items: flex-end; gap: 7px; height: 96px; }
+  .bars span { flex: 1; border-radius: 4px 4px 0 0; background: var(--accent); transform-origin: 50% 100%; }
+  .bars span:nth-child(3n+2) { background: color-mix(in srgb, var(--accent) 60%, var(--surface)); }
+  .bars span:nth-child(3n) { background: #0d9488; }
+  .formats { display: flex; flex-wrap: wrap; gap: 8px; }
+  .formats span { font-family: 'JetBrains Mono', monospace; font-size: 12px; font-weight: 500; padding: 7px 12px; border-radius: 9px; border: 1px solid var(--border-strong); color: var(--text-2); background: var(--surface-2); }
+  .schema-only { display: grid; grid-template-columns: 1fr auto 1fr; gap: 10px; align-items: center; font-size: 12px; }
+  .schema-only .col { border: 1px solid var(--border); border-radius: 10px; padding: 10px; display: flex; flex-direction: column; gap: 5px; }
+  .schema-only .col b { font-size: 11px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-3); font-weight: 600; }
+  .schema-only .pill { font-family: 'JetBrains Mono', monospace; padding: 3px 7px; border-radius: 6px; background: var(--surface-3); color: var(--text-2); }
+  .schema-only .pill.x { text-decoration: line-through; color: var(--text-3); opacity: .7; }
+  .team { display: flex; align-items: center; }
+  .team .avatar { width: 36px; height: 36px; border: 2px solid var(--surface); margin-left: -8px; font-size: 13px; }
+  .team .avatar:first-child { margin-left: 0; }
+  .history-rows { display: flex; flex-direction: column; gap: 6px; }
+  .history-rows .h { display: flex; align-items: center; gap: 10px; font-size: 13px; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2); }
+  .history-rows .h .grow { color: var(--text); }
+
+  /* 3D schema tile (full-width bento) */
+  .bento .span-3 { grid-column: 1 / -1; }
+  .tile-3d { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 28px; align-items: center; min-height: 0; }
+  .tile-3d .gif-frame { border-radius: 14px; overflow: hidden; border: 1px solid var(--border); background: #f5f7fa; box-shadow: var(--shadow-md); }
+  .tile-3d .gif-frame img { display: block; width: 100%; height: auto; }
+  .tile-3d ul { list-style: none; margin-top: 16px; display: flex; flex-direction: column; gap: 8px; }
+  .tile-3d li { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; color: var(--text-2); }
+  .tile-3d li svg { color: var(--success); margin-top: 3px; }
+  @media (max-width: 900px) { .tile-3d { grid-template-columns: minmax(0, 1fr); } }
+
+  /* ───────── Product tour ───────── */
+  .tour-tabs { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px; margin-bottom: 22px; }
+  .tour-tab { height: 38px; padding: 0 16px; border-radius: 999px; font-size: 14px; font-weight: 600; color: var(--text-2); border: 1px solid var(--border); background: var(--surface); display: inline-flex; align-items: center; gap: 8px; transition: background-color .2s, color .2s, border-color .2s; }
+  .tour-tab:hover { color: var(--text); border-color: var(--border-strong); }
+  .tour-tab.on { background: var(--text); color: var(--bg); border-color: var(--text); }
+  .tour-frame { max-width: 1080px; margin: 0 auto; border-radius: 18px; overflow: hidden; border: 1px solid var(--border); background: var(--surface); box-shadow: 0 40px 100px -24px rgba(15,23,42,.3); transform-origin: 50% 100%; }
+  :root[data-theme="dark"] .tour-frame { box-shadow: 0 40px 120px -24px rgba(0,0,0,.75); }
+  .tour-stage { position: relative; aspect-ratio: 1440 / 900; background: var(--surface-2); }
+  .tour-panel { position: absolute; inset: 0; opacity: 0; visibility: hidden; transition: opacity .45s ease, visibility 0s linear .45s; }
+  .tour-panel.on { opacity: 1; visibility: visible; transition: opacity .45s ease; }
+  .tour-panel img, .tour-panel video { width: 100%; height: 100%; object-fit: cover; object-position: top left; display: block; }
+  .only-dark { display: none !important; }
+  :root[data-theme="dark"] .only-dark { display: block !important; }
+  :root[data-theme="dark"] .only-light { display: none !important; }
+  .tour-caption { text-align: center; margin-top: 18px; font-size: 15px; color: var(--text-2); min-height: 24px; }
+  .tour-caption b { color: var(--text); font-weight: 600; }
+
+  /* ───────── Pinned "how it works" ───────── */
+  /* The pinned element must be plain full-width: ScrollTrigger fixes its width
+     while pinned, and side margins on it pushed the page 16px too wide. */
+  .how { padding: 0; }
+  .how-card { background: var(--sidebar-bg); color: var(--sidebar-text-strong); border-radius: 28px; margin: 0 16px; padding: 64px 0 72px; }
+  .how-card .section-head { margin-bottom: 36px; }
+  @media (min-width: 901px) { .how-card { min-height: 100vh; display: flex; flex-direction: column; justify-content: center; } }
+  @media (max-width: 640px) { .how-card { padding: 72px 0; } }
+  .how .section-head h2 { color: #f1f5f9; }
+  .how .section-head p { color: #94a3b8; }
+  .how .eyebrow-pill { background: rgba(147,197,253,.12); border-color: rgba(147,197,253,.25); color: #93c5fd; }
+  .how-grid { display: grid; grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.1fr); gap: 56px; align-items: start; }
+  .how-steps { position: relative; display: flex; flex-direction: column; gap: 6px; padding-left: 28px; }
+  .how-rail { position: absolute; left: 8px; top: 12px; bottom: 12px; width: 2px; background: #1e293b; border-radius: 2px; }
+  .how-rail i { position: absolute; inset: 0; background: #3b82f6; transform-origin: 50% 0; transform: scaleY(0); border-radius: 2px; }
+  .how-step { position: relative; padding: 16px 18px; border-radius: 14px; transition: background-color .3s, opacity .3s; }
+  .how-step::before { content: ''; position: absolute; left: -25px; top: 22px; width: 12px; height: 12px; border-radius: 50%; background: #0f172a; border: 2px solid #334155; transition: border-color .3s, background-color .3s; }
+  .how-step.on::before { background: #3b82f6; border-color: #93c5fd; }
+  .how-step .n { font-family: 'JetBrains Mono', monospace; font-size: 12px; color: #60a5fa; }
+  .how-step h3 { font-size: 20px; font-weight: 600; letter-spacing: -0.02em; color: #f1f5f9; margin-top: 2px; }
+  .how-step p { font-size: 14.5px; color: #94a3b8; line-height: 1.6; margin-top: 4px; }
+  /* Static by default: panels stack in the flow. Only the scroll-pinned
+     version (desktop + animations on) overlays them and dims inactive steps. */
+  .how-stage { position: relative; display: flex; flex-direction: column; gap: 14px; }
+  .panel {
+    position: relative; border-radius: 20px; background: #111a2e; border: 1px solid #1f2b44;
+    box-shadow: 0 30px 80px -20px rgba(0,0,0,.6); padding: 26px; display: flex; flex-direction: column; gap: 14px; color: #cbd5e1;
+  }
+  .panel .ph { font-size: 12px; color: #7d8aa3; display: flex; align-items: center; gap: 8px; }
+  .panel .ph .dot { width: 7px; height: 7px; }
+  .p-row { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-radius: 12px; background: #0b1324; border: 1px solid #1f2b44; font-size: 14px; }
+  .p-row .icon-tile { background: rgba(59,130,246,.15); color: #93c5fd; }
+  .p-row .ok { margin-left: auto; font-size: 12px; color: #6ee7b7; display: inline-flex; align-items: center; gap: 6px; }
+  .p-tree { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 2; color: #a8b4c8; padding-left: 6px; }
+  .p-tree span { color: #60a5fa; }
+  .p-input { border: 1px solid #2d3b58; border-radius: 12px; padding: 14px 16px; font-size: 16px; color: #e6ecf5; background: #0b1324; }
+  .p-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .p-chips span { font-size: 12.5px; padding: 6px 11px; border-radius: 999px; border: 1px solid #2d3b58; color: #a8b4c8; }
+  .p-pipe { display: flex; flex-direction: column; gap: 10px; }
+  .p-pipe .p-row .state { margin-left: auto; font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; background: rgba(16,185,129,.14); color: #6ee7b7; }
+  .p-code { font-family: 'JetBrains Mono', monospace; font-size: 12.5px; line-height: 1.8; background: #0a1222; border: 1px solid #1f2b44; border-radius: 12px; padding: 12px 14px; color: #a5d0ff; }
+  .p-code .kw { color: #93c5fd; } .p-code .fn { color: #6ee7b7; } .p-code .lit { color: #fcd34d; }
+  .p-bars { display: flex; align-items: flex-end; gap: 10px; height: 170px; padding: 12px; border: 1px solid #1f2b44; border-radius: 12px; background: #0b1324; }
+  .p-bars span { flex: 1; background: #3b82f6; border-radius: 5px 5px 0 0; }
+  .p-bars span:nth-child(even) { background: #2dd4bf; }
+  .p-exports { display: flex; gap: 8px; }
+  .p-exports span { font-family: 'JetBrains Mono', monospace; font-size: 12px; padding: 6px 11px; border-radius: 8px; border: 1px solid #2d3b58; color: #cbd5e1; }
+  @media (min-width: 901px) {
+    .anim .how-grid { align-items: center; }
+    .anim .how-stage { display: block; height: 380px; }
+    .anim .panel { position: absolute; inset: 0; }
+    .anim .how-step { opacity: .45; }
+    .anim .how-step.on { opacity: 1; background: rgba(148,163,184,.08); }
+  }
+  /* Short desktop viewports: the pinned card must fit in one screen, so it
+     tightens up and only the active step shows its description. */
+  @media (min-width: 901px) and (max-height: 860px) {
+    .anim .how-card { padding: 36px 0 40px; }
+    .anim .how-card .section-head { margin-bottom: 24px; }
+    .anim .how .section-head h2 { font-size: clamp(28px, 3.4vw, 38px); }
+    .anim .how .section-head p { font-size: 16px; margin-top: 10px; }
+    .anim .how-stage { height: 340px; }
+    .anim .how-step { padding: 12px 18px; }
+    .anim .how-step::before { top: 18px; }
+    .anim .how-step p { max-height: 0; margin-top: 0; opacity: 0; overflow: hidden; transition: max-height .4s ease, margin-top .4s ease, opacity .3s; }
+    .anim .how-step.on p { max-height: 72px; margin-top: 4px; opacity: 1; }
+  }
+  @media (max-width: 900px) {
+    .how-card { margin: 0 8px; border-radius: 20px; }
+    .how-grid { grid-template-columns: minmax(0, 1fr); gap: 24px; }
+  }
+  :root[data-theme="dark"] .how-card { border: 1px solid var(--border); }
+
+  /* ───────── Question marquee ───────── */
+  .marquee { overflow: hidden; mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); -webkit-mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
+  .marquee + .marquee { margin-top: 12px; }
+  .marquee-track { display: flex; gap: 12px; padding-right: 12px; width: max-content; }
+  .q-chip { display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 18px; border-radius: 999px; background: var(--surface); border: 1px solid var(--border); font-size: 14.5px; color: var(--text-2); white-space: nowrap; box-shadow: var(--shadow-sm); }
+  .q-chip svg { color: var(--accent); }
+
+  /* ───────── Stats ───────── */
+  .stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border: 1px solid var(--border); border-radius: 20px; background: var(--surface); overflow: hidden; }
+  .stats > div { padding: 30px 26px; border-right: 1px solid var(--border); }
+  .stats > div:last-child { border-right: 0; }
+  .stats .v { font-size: clamp(34px, 4vw, 48px); font-weight: 700; letter-spacing: -0.04em; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1; }
+  .stats .l { font-size: 14px; color: var(--text-3); margin-top: 10px; }
+  @media (max-width: 760px) { .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); } .stats > div:nth-child(2) { border-right: 0; } .stats > div:nth-child(-n+2) { border-bottom: 1px solid var(--border); } }
+
+  /* ───────── FAQ ───────── */
+  .faq { max-width: 780px; margin: 0 auto; display: flex; flex-direction: column; gap: 10px; }
+  .faq details { border: 1px solid var(--border); border-radius: 14px; background: var(--surface); transition: border-color .2s, box-shadow .2s; }
+  .faq details[open] { border-color: var(--border-strong); box-shadow: var(--shadow-md); }
+  .faq summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 18px 20px; font-size: 16px; font-weight: 600; color: var(--text); }
+  .faq summary::-webkit-details-marker { display: none; }
+  .faq summary .plus { width: 26px; height: 26px; border-radius: 50%; display: grid; place-items: center; background: var(--surface-3); color: var(--text-2); transition: transform .3s cubic-bezier(.16,1,.3,1), background-color .2s; flex-shrink: 0; }
+  .faq details[open] summary .plus { transform: rotate(45deg); background: var(--accent); color: #fff; }
+  .faq .answer { padding: 0 20px 20px; font-size: 15px; line-height: 1.7; color: var(--text-2); }
+  .faq code { font-family: 'JetBrains Mono', monospace; font-size: 13px; background: var(--surface-3); padding: 2px 6px; border-radius: 5px; }
+
+  /* ───────── CTA ───────── */
+  @property --ang { syntax: '<angle>'; initial-value: 0deg; inherits: false; }
+  .cta-wrap { position: relative; border-radius: 28px; padding: 1px; background: conic-gradient(from var(--ang), transparent 0 60%, #60a5fa 75%, #2dd4bf 85%, transparent 95%); animation: spinAng 6s linear infinite; }
+  @keyframes spinAng { to { --ang: 360deg; } }
+  .cta { position: relative; overflow: hidden; background: var(--sidebar-bg); border-radius: 27px; padding: 80px 32px; text-align: center; isolation: isolate; }
+  .cta::before { content: ''; position: absolute; inset: 0; z-index: -1; background: radial-gradient(600px circle at 50% 120%, rgba(59,130,246,.35), transparent 60%); }
+  .cta .grid-lines { position: absolute; inset: 0; z-index: -1; background-image: linear-gradient(rgba(148,163,184,.08) 1px, transparent 1px), linear-gradient(90deg, rgba(148,163,184,.08) 1px, transparent 1px); background-size: 44px 44px; mask-image: radial-gradient(ellipse at center, #000 20%, transparent 70%); -webkit-mask-image: radial-gradient(ellipse at center, #000 20%, transparent 70%); }
+  .cta h2 { font-size: clamp(30px, 5vw, 56px); font-weight: 700; letter-spacing: -0.04em; line-height: 1.05; color: #f8fafc; text-wrap: balance; }
+  .cta p { font-size: 17px; color: #94a3b8; margin: 18px auto 34px; max-width: 540px; line-height: 1.6; }
+  .cta .btn-secondary { background: transparent; color: #f1f5f9; border-color: #334155; }
+  .cta .btn-secondary:hover { background: #1e293b; }
+  .cta .btn-primary { background: #3b82f6; }
+  .cta .btn-primary:hover { background: #60a5fa; }
+
+  .l-footer { padding: 36px 0 44px; }
+  .l-footer .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+  .l-footer nav { display: flex; gap: 22px; }
+  .l-footer nav a { font-size: 13.5px; color: var(--text-2); }
+
+  .magnetic { will-change: transform; }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+</style>
+{% endblock %}
+
+{% block body %}
+{% set db_icon = 'M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3' %}
+{% set arrow_right = 'M13 7l5 5m0 0l-5 5m5-5H6' %}
+
+<div id="scroll-progress" aria-hidden="true"></div>
+
+<header class="l-nav" id="nav">
+  <div class="l-nav-inner">
+    <a href="#top" class="l-logo" data-scroll>
+      <span class="brand-mark"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ db_icon }}"/></svg></span>
+      NeuroSQL
+    </a>
+    <nav class="l-links" id="navLinks" aria-label="Page sections">
+      <span class="pill" aria-hidden="true"></span>
+      <a href="#features" data-scroll>Features</a>
+      <a href="#tour" data-scroll>Tour</a>
+      <a href="#how-it-works" data-scroll>How it works</a>
+      <a href="#questions" data-scroll>Examples</a>
+      <a href="#faq" data-scroll>FAQ</a>
+    </nav>
+    <div class="l-nav-actions">
+      <button type="button" class="btn-icon" onclick="applyTheme(currentTheme() === 'dark' ? 'light' : 'dark')" aria-label="Toggle dark mode">
+        <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M20.35 15.35A9 9 0 018.65 3.65 9 9 0 1020.35 15.35z"/></svg>
+      </button>
+      {% if current_user.is_authenticated %}
+      <a href="/dashboard" class="btn btn-primary">Open dashboard</a>
+      {% else %}
+      <a href="/login" class="btn btn-ghost l-signin">Sign in</a>
+      <a href="/register" class="btn btn-primary">Get started</a>
+      {% endif %}
+    </div>
+  </div>
+</header>
+
+<main id="top">
+  <!-- ═════════ Hero ═════════ -->
+  <section class="hero" id="hero">
+    <div class="hero-bg" aria-hidden="true">
+      <div class="hero-grid-lines"></div>
+      <div class="blob blob-a"></div>
+      <div class="blob blob-b"></div>
+      <div class="hero-3d" id="hero3d"></div>
+      <div class="spotlight"></div>
+    </div>
+
+    <div class="wrap">
+      <div class="hero-copy">
+        <a href="#how-it-works" class="hero-kicker" data-scroll>
+          <span class="tag">New</span>
+          Validated, optimized SQL from plain English
+          <svg class="arrow" width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ arrow_right }}"/></svg>
+        </a>
+        <h1 class="hero-title" id="heroTitle">Talk to your database <span class="accent">like a colleague.</span></h1>
+        <p class="hero-lead">Ask a question in plain English. NeuroSQL writes the SQL, validates and optimizes it, runs it on your database and hands back tables and charts, in seconds.</p>
+        <div class="hero-ctas">
+          <a href="{{ '/dashboard' if current_user.is_authenticated else '/register' }}" class="btn btn-primary btn-xl magnetic">
+            {{ 'Open dashboard' if current_user.is_authenticated else 'Start for free' }}
+            <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ arrow_right }}"/></svg>
+          </a>
+          <a href="#how-it-works" class="btn btn-secondary btn-xl magnetic" data-scroll>See how it works</a>
+        </div>
+        <p class="hero-note">
+          <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+          Only your schema is sent to the AI, never your data. Sample database included.
+        </p>
+      </div>
+
+      <!-- Product demo window -->
+      <div class="stage" data-reveal>
+        <div class="window" id="window">
+          <p class="sr-only">Animated product preview: a question is typed, NeuroSQL generates SQL, validates it and shows a results table and chart.</p>
+          <div aria-hidden="true">
+            <div class="window-bar"><i></i><i></i><i></i><span class="url">localhost:5000/query</span></div>
+            <div class="window-body">
+              <div class="w-side">
+                <div class="t">Sample Store</div>
+                <div class="tbl" data-tbl="customers"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>customers</div>
+                <div class="tbl" data-tbl="orders"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>orders</div>
+                <div class="tbl" data-tbl="order_items"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>order_items</div>
+                <div class="tbl" data-tbl="products"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>products</div>
+              </div>
+              <div class="w-main">
+                <div class="ask-box">
+                  <div class="q"><span id="dQ">Top 5 customers by total order value</span><span class="caret"></span></div>
+                  <span class="run"><svg width="13" height="13" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Run</span>
+                </div>
+                <div class="status-line" id="dStatus"><span class="dot dot-success"></span>Ready</div>
+                <pre class="sql-block demo-sql" id="dSql"></pre>
+                <div class="demo-badges" id="dBadges"></div>
+                <div class="demo-results">
+                  <div class="table-wrap"><table class="mini-table"><thead id="dHead"></thead><tbody id="dBody"></tbody></table></div>
+                  <div class="demo-chart" id="dChart"></div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ Works with ═════════ -->
+  <div class="strip">
+    <div class="wrap">
+      <p class="lbl" data-reveal>Connects to the databases you already use</p>
+      <div class="items" data-reveal-group>
+        <span class="item" data-reveal><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="{{ db_icon }}"/></svg>MySQL</span>
+        <span class="item" data-reveal><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="{{ db_icon }}"/></svg>PostgreSQL</span>
+        <span class="item" data-reveal><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M7 21h10a2 2 0 002-2V9.41a1 1 0 00-.29-.7l-5.42-5.42A1 1 0 0012.59 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>SQLite</span>
+        <span class="item" data-reveal><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 3v4M3 5h4M6 17v4m-2-2h4m5-16l2.29 6.86L21 12l-5.71 2.14L13 21l-2.29-6.86L5 12l5.71-2.14L13 3z"/></svg>Google Gemini</span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═════════ Features (bento) ═════════ -->
+  <section id="features" class="section">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow-pill" data-reveal>Features</span>
+        <h2 data-split>Everything between a question and an answer</h2>
+        <p data-reveal>NeuroSQL handles the parts that usually need a data engineer: understanding your schema, writing correct SQL and making it fast.</p>
+      </div>
+
+      <div class="bento" data-reveal-group>
+        <article class="tile span-2" data-reveal data-tile>
+          <span class="icon-tile tone-accent"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg></span>
+          <h3>Plain English in, precise SQL out</h3>
+          <p>Schema-aware generation understands your tables, columns and relationships, so joins and filters come out right the first time.</p>
+          <div class="visual">
+            <div class="scramble-box">
+              <div class="q"><svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg>Which country spends the most per order?</div>
+              <div id="scrambleSql">SELECT country, AVG(total) AS avg_order FROM orders JOIN customers USING (customer_id) GROUP BY country ORDER BY avg_order DESC LIMIT 1;</div>
+            </div>
+          </div>
+        </article>
+
+        <article class="tile" data-reveal data-tile>
+          <span class="icon-tile tone-success"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.62-4.02A11.96 11.96 0 0112 2.94a11.96 11.96 0 01-8.62 3.04A12.02 12.02 0 003 9c0 5.59 3.82 10.29 9 11.62 5.18-1.33 9-6.03 9-11.62 0-1.04-.13-2.05-.38-3.02z"/></svg></span>
+          <h3>Validated before it runs</h3>
+          <p>Every query is checked and self-corrected.</p>
+          <div class="visual checks" id="checks">
+            <div class="check"><span class="ok"><svg width="11" height="11" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" d="M5 13l4 4L19 7"/></svg></span>Syntax is valid</div>
+            <div class="check"><span class="ok"><svg width="11" height="11" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" d="M5 13l4 4L19 7"/></svg></span>Tables and columns exist</div>
+            <div class="check"><span class="ok"><svg width="11" height="11" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5" d="M5 13l4 4L19 7"/></svg></span>Destructive writes need approval</div>
+          </div>
+        </article>
+
+        <article class="tile" data-reveal data-tile>
+          <span class="icon-tile tone-warning"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"/></svg></span>
+          <h3>Optimized automatically</h3>
+          <p>Rewritten to skip wasted joins and scans.</p>
+          <div class="visual cost" id="cost">
+            <div class="r before"><span>Generated</span><div class="track"><div class="fill"></div></div><span>1.0×</span></div>
+            <div class="r after"><span>Optimized</span><div class="track"><div class="fill"></div></div><span class="strong">0.3×</span></div>
+          </div>
+        </article>
+
+        <article class="tile" data-reveal data-tile>
+          <span class="icon-tile tone-accent"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg></span>
+          <h3>Instant charts</h3>
+          <p>Bar, line, pie or doughnut, pick your axes.</p>
+          <div class="visual bars" id="bars"><span style="height:40%"></span><span style="height:65%"></span><span style="height:52%"></span><span style="height:84%"></span><span style="height:60%"></span><span style="height:96%"></span><span style="height:72%"></span></div>
+        </article>
+
+        <article class="tile" data-reveal data-tile>
+          <span class="icon-tile tone-danger"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg></span>
+          <h3>Private by design</h3>
+          <p>The AI sees structure, never rows.</p>
+          <div class="visual schema-only">
+            <div class="col"><b>Sent</b><span class="pill">customers(id, name)</span><span class="pill">orders(total)</span></div>
+            <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24" style="color:var(--text-3)"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ arrow_right }}"/></svg>
+            <div class="col"><b>Never sent</b><span class="pill x">Amara, 48,210</span><span class="pill x">amara@…</span></div>
+          </div>
+        </article>
+
+        <article class="tile" data-reveal data-tile>
+          <span class="icon-tile tone-success"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg></span>
+          <h3>Export anywhere</h3>
+          <p>One click to the format your team needs.</p>
+          <div class="visual formats" id="formats"><span>.csv</span><span>.xlsx</span><span>.json</span><span>.pdf</span></div>
+        </article>
+
+        <article class="tile span-2" data-reveal data-tile>
+          <span class="icon-tile tone-neutral"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span>
+          <h3>History, saved queries and sharing</h3>
+          <p>Every question is kept. Star the good ones, save reusable queries and share connections with teammates, with read-only or read-and-write access.</p>
+          <div class="visual" style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:20px;align-items:end;">
+            <div class="history-rows">
+              <div class="h"><span class="dot dot-success"></span><span class="grow truncate">Revenue by product category</span><span class="xs">2 min ago</span></div>
+              <div class="h"><span class="dot dot-success"></span><span class="grow truncate">Products with the lowest stock</span><span class="xs">1 hr ago</span></div>
+            </div>
+            <div class="team hide-sm" aria-hidden="true"><span class="avatar">A</span><span class="avatar" style="background:#0f766e;color:#ccfbf1;">R</span><span class="avatar" style="background:#b45309;color:#fef3c7;">K</span></div>
+          </div>
+        </article>
+
+        <article class="tile span-3 tile-3d" data-reveal data-tile>
+          <div>
+            <span class="icon-tile tone-accent"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16zM3.3 7L12 12l8.7-5M12 22V12"/></svg></span>
+            <h3>See your schema in 3D</h3>
+            <p>Every table becomes a block you can orbit, sized by its columns. Foreign keys light up as links with data flowing along them, so you understand a database at a glance.</p>
+            <ul>
+              <li><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Drag to orbit, scroll to zoom</li>
+              <li><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Click a table to see its columns, keys and data</li>
+              <li><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2.5" d="M5 13l4 4L19 7"/></svg>Related tables highlight, everything else fades back</li>
+            </ul>
+          </div>
+          <div class="gif-frame">
+            <picture>
+              <source srcset="{{ url_for('static', filename='media/shot-schema-light.webp') }}" media="(prefers-reduced-motion: reduce)">
+              <img src="{{ url_for('static', filename='media/schema-3d.gif') }}" width="560" height="453" loading="lazy" alt="The NeuroSQL 3D schema graph orbiting the sample store: customers, orders, order_items and products connected by foreign-key links.">
+            </picture>
+          </div>
+        </article>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ Product tour: real screenshots + screen recording ═════════ -->
+  <section id="tour" class="section" style="padding-top:20px;">
+    <div class="wrap">
+      <div class="section-head" style="margin-bottom:32px;">
+        <span class="eyebrow-pill" data-reveal>Product tour</span>
+        <h2 data-split>See NeuroSQL in action</h2>
+        <p data-reveal>Real screens from the app, running on the bundled sample store.</p>
+      </div>
+      <div class="tour-tabs" role="tablist" aria-label="Product tour" data-reveal>
+        <button type="button" class="tour-tab on" role="tab" aria-selected="true" data-tab="0">
+          <svg width="14" height="14" fill="currentColor" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg>Walkthrough
+        </button>
+        <button type="button" class="tour-tab" role="tab" aria-selected="false" data-tab="1">Dashboard</button>
+        <button type="button" class="tour-tab" role="tab" aria-selected="false" data-tab="2">Ask a question</button>
+        <button type="button" class="tour-tab" role="tab" aria-selected="false" data-tab="3">3D schema</button>
+        <button type="button" class="tour-tab" role="tab" aria-selected="false" data-tab="4">History</button>
+      </div>
+      <div class="tour-frame" id="tourFrame" data-reveal>
+        <div class="window-bar"><i></i><i></i><i></i><span class="url" id="tourUrl">localhost:5000/dashboard</span></div>
+        <div class="tour-stage">
+          <div class="tour-panel on" role="tabpanel">
+            <video id="tourVideo" muted loop playsinline preload="metadata"
+                   poster="{{ url_for('static', filename='media/tour-poster.webp') }}"
+                   aria-label="Screen recording: the dashboard, the 3D schema graph with a table preview, and a question answered with SQL, a results table and a chart.">
+              <source src="{{ url_for('static', filename='media/tour.webm') }}" type="video/webm">
+            </video>
+          </div>
+          {% for key, alt in [
+            ('dashboard', 'Dashboard with total queries, success rate, a 14-day activity chart and recent queries.'),
+            ('query', 'The Ask page showing generated SQL, a plain-English explanation and results for “Revenue by product category”.'),
+            ('schema', 'Schema Explorer in 3D graph mode with the orders table selected.'),
+            ('history', 'Query history with search, status filter and bookmark stars.'),
+          ] %}
+          <div class="tour-panel" role="tabpanel">
+            <img class="only-light" src="{{ url_for('static', filename='media/shot-' ~ key ~ '-light.webp') }}" width="1440" height="900" loading="lazy" alt="{{ alt }}">
+            <img class="only-dark" src="{{ url_for('static', filename='media/shot-' ~ key ~ '-dark.webp') }}" width="1440" height="900" loading="lazy" alt="{{ alt }}">
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      <p class="tour-caption" id="tourCaption" aria-live="polite"><b>20-second walkthrough.</b> Dashboard → 3D schema → a question answered with SQL and a chart.</p>
+    </div>
+  </section>
+
+  <!-- ═════════ How it works (pinned) ═════════ -->
+  <section id="how-it-works" class="section how">
+   <div class="how-card">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow-pill" data-reveal>How it works</span>
+        <h2 data-split>From question to insight in four steps</h2>
+        <p data-reveal>No setup scripts, no SQL. Connect once and start asking.</p>
+      </div>
+      <div class="how-grid" id="howGrid">
+        <div class="how-steps">
+          <div class="how-rail" aria-hidden="true"><i id="howRail"></i></div>
+          <div class="how-step on"><span class="n">01</span><h3>Connect</h3><p>Point NeuroSQL at MySQL, PostgreSQL or a SQLite file. The schema is discovered automatically.</p></div>
+          <div class="how-step"><span class="n">02</span><h3>Ask</h3><p>Type a question the way you'd ask a colleague. Follow-ups keep the context.</p></div>
+          <div class="how-step"><span class="n">03</span><h3>Generate</h3><p>SQL is generated, validated against your schema, self-corrected and optimized.</p></div>
+          <div class="how-step"><span class="n">04</span><h3>Explore</h3><p>Read the results as a table, chart them and export in the format you need.</p></div>
+        </div>
+        <div class="how-stage" aria-hidden="true">
+          <div class="panel">
+            <div class="ph"><span class="dot dot-success"></span>Connections</div>
+            <div class="p-row"><span class="icon-tile"><svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ db_icon }}"/></svg></span>Local MySQL<span class="ok"><span class="dot dot-success"></span>Connected</span></div>
+            <div class="p-tree">
+              <div><span>▸</span> customers <em style="color:#64748b">6 columns</em></div>
+              <div><span>▸</span> orders <em style="color:#64748b">5 columns</em></div>
+              <div><span>▸</span> order_items <em style="color:#64748b">5 columns</em></div>
+              <div><span>▸</span> products <em style="color:#64748b">5 columns</em></div>
+            </div>
+          </div>
+          <div class="panel">
+            <div class="ph">Ask anything</div>
+            <div class="p-input">How many orders were placed each month?</div>
+            <div class="p-chips"><span>Top customers</span><span>Low stock</span><span>Revenue by country</span></div>
+          </div>
+          <div class="panel">
+            <div class="ph">Pipeline</div>
+            <div class="p-pipe">
+              <div class="p-row">Generate SQL<span class="state">Done</span></div>
+              <div class="p-row">Validate against schema<span class="state">Passed</span></div>
+              <div class="p-row">Optimize<span class="state">3× faster</span></div>
+            </div>
+            <div class="p-code"><span class="kw">SELECT</span> <span class="fn">strftime</span>(<span class="lit">'%Y-%m'</span>, order_date) <span class="kw">AS</span> month, <span class="fn">COUNT</span>(*)<br><span class="kw">FROM</span> orders <span class="kw">GROUP BY</span> month;</div>
+          </div>
+          <div class="panel">
+            <div class="ph">Results · 6 rows</div>
+            <div class="p-bars"><span style="height:38%"></span><span style="height:55%"></span><span style="height:47%"></span><span style="height:72%"></span><span style="height:64%"></span><span style="height:90%"></span></div>
+            <div class="p-exports"><span>CSV</span><span>Excel</span><span>JSON</span><span>PDF</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+   </div>
+  </section>
+
+  <!-- ═════════ Example questions marquee ═════════ -->
+  <section id="questions" class="section" style="padding-bottom:80px;">
+    <div class="wrap">
+      <div class="section-head" style="margin-bottom:40px;">
+        <span class="eyebrow-pill" data-reveal>Examples</span>
+        <h2 data-split>Ask it the way you think it</h2>
+      </div>
+    </div>
+    <div class="marquee"><div class="marquee-track" data-dir="-1">
+      {% for q in ['Top 5 customers by total order value', 'Monthly revenue this year', 'Which products have never been ordered?', 'Average order value by country', 'Customers who signed up but never ordered', 'Best-selling product each month'] %}
+      <span class="q-chip"><svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>{{ q }}</span>
+      {% endfor %}
+    </div></div>
+    <div class="marquee"><div class="marquee-track" data-dir="1">
+      {% for q in ['Orders over $500 in the last 30 days', 'Revenue growth month over month', 'Which city has the most customers?', 'Products running low on stock', 'Repeat customers vs. one-time buyers', 'Average items per order'] %}
+      <span class="q-chip"><svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z"/></svg>{{ q }}</span>
+      {% endfor %}
+    </div></div>
+
+    <div class="wrap" style="margin-top:72px;">
+      <div class="stats" data-reveal>
+        <div><div class="v" data-count="3">3</div><div class="l">Database engines supported</div></div>
+        <div><div class="v" data-count="4">4</div><div class="l">Chart types, one click away</div></div>
+        <div><div class="v" data-count="4">4</div><div class="l">Export formats</div></div>
+        <div><div class="v" data-count="0">0</div><div class="l">Lines of SQL you need to write</div></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ FAQ ═════════ -->
+  <section id="faq" class="section" style="padding-top:40px;">
+    <div class="wrap">
+      <div class="section-head">
+        <span class="eyebrow-pill" data-reveal>FAQ</span>
+        <h2 data-split>Questions, answered</h2>
+      </div>
+      <div class="faq" data-reveal-group>
+        {% for q, a in [
+          ('Do I need to know SQL to use NeuroSQL?', 'No. NeuroSQL converts plain-English questions into SQL for you, and each query comes with an explanation so you can see what it does.'),
+          ('Which databases are supported?', 'MySQL, PostgreSQL and SQLite. Server databases can be local, in the cloud (for example AWS RDS or Google Cloud SQL) or on-premises; SQLite uses a local database file.'),
+          ('Is my data sent to the AI?', 'No. Only your schema (table names, column names, types and relationships) is sent to the AI. Query results are processed on your own server.'),
+          ('What happens with queries that change data?', 'UPDATE, DELETE and other destructive statements are flagged and never run until you explicitly confirm them.'),
+        ] %}
+        <details data-reveal>
+          <summary>{{ q }}<span class="plus"><svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2.5" d="M12 5v14M5 12h14"/></svg></span></summary>
+          <p class="answer">{{ a }}</p>
+        </details>
+        {% endfor %}
+      </div>
+    </div>
+  </section>
+
+  <!-- ═════════ CTA ═════════ -->
+  <section class="section" style="padding-top:20px;">
+    <div class="wrap">
+      <div class="cta-wrap" data-reveal>
+        <div class="cta">
+          <div class="grid-lines" aria-hidden="true"></div>
+          <h2 data-split>Your data has answers.<br>Start asking.</h2>
+          <p>Create a free account and try it on the included sample store, or connect your own database in under a minute.</p>
+          <div class="row" style="justify-content:center;flex-wrap:wrap;gap:12px;">
+            {% if current_user.is_authenticated %}
+            <a href="/query" class="btn btn-primary btn-xl magnetic">
+              Ask a question
+              <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ arrow_right }}"/></svg>
+            </a>
+            <a href="/dashboard" class="btn btn-secondary btn-xl magnetic">Open dashboard</a>
+            {% else %}
+            <a href="/register" class="btn btn-primary btn-xl magnetic">
+              Create free account
+              <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ arrow_right }}"/></svg>
+            </a>
+            <a href="/login" class="btn btn-secondary btn-xl magnetic">Sign in</a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="l-footer">
+  <div class="wrap">
+    <a href="#top" class="l-logo" style="font-size:14px;" data-scroll>
+      <span class="brand-mark" style="width:26px;height:26px;"><svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="{{ db_icon }}"/></svg></span>
+      NeuroSQL
+    </a>
+    <span class="small muted">© NeuroSQL · Natural language to SQL</span>
+    <nav aria-label="Account">
+      {% if current_user.is_authenticated %}<a href="/dashboard">Dashboard</a><a href="/logout">Sign out</a>
+      {% else %}<a href="/login">Sign in</a><a href="/register">Create account</a>{% endif %}
+    </nav>
+  </div>
+</footer>
+{% endblock %}
+
+{% block scripts %}
+<script type="module">
+/* Three.js hero scene - skipped on small screens, where it would sit off-canvas. */
+const el = document.getElementById('hero3d');
+if (el && window.matchMedia('(min-width: 761px)').matches) {
+  import('/static/js/hero3d.js')
+    .then(({ mountHero3D }) => { if (mountHero3D(el)) requestAnimationFrame(() => el.classList.add('ready')); })
+    .catch(() => { /* no WebGL or CDN unreachable: the page works without it */ });
+}
+</script>
+<script>
+/* ════════════════════════════════════════════════════════════════════
+   Landing page motion: Lenis (smooth scroll) + GSAP (ScrollTrigger,
+   SplitText, ScrambleText) + Motion (springs, inView, scroll progress).
+   Deferred scripts run before DOMContentLoaded, so the libraries exist here.
+   ════════════════════════════════════════════════════════════════════ */
+document.addEventListener('DOMContentLoaded', () => {
+  const libsOk = window.gsap && window.ScrollTrigger && window.SplitText && window.Lenis && window.Motion;
+  const animate = document.documentElement.classList.contains('anim') && libsOk;
+  window.__landingReady = true;
+
+  if (animate) gsap.registerPlugin(ScrollTrigger, SplitText, ScrambleTextPlugin);
+  // Glass nav background once scrolled - always on, even without animations.
+  const navEl = document.getElementById('nav');
+  const syncNav = () => navEl.classList.toggle('scrolled', window.scrollY > 40);
+  window.addEventListener('scroll', syncNav, { passive: true });
+  syncNav();
+  initNavPill();
+  initTour();
+  initDemo(animate);
+  if (!animate) { document.documentElement.classList.remove('anim'); return; }
+
+  const { animate: mAnimate, inView, scroll, spring } = Motion;
+
+  /* ── Lenis drives the scroll; GSAP's ticker drives Lenis ── */
+  const lenis = new Lenis({ duration: 1.15, smoothWheel: true, wheelMultiplier: 1, autoRaf: false });
+  lenis.on('scroll', ScrollTrigger.update);
+  gsap.ticker.add(t => lenis.raf(t * 1000));
+  gsap.ticker.lagSmoothing(0);
+  document.querySelectorAll('a[data-scroll]').forEach(a => a.addEventListener('click', e => {
+    const target = document.querySelector(a.getAttribute('href'));
+    if (!target) return;
+    e.preventDefault();
+    lenis.scrollTo(target, { offset: a.getAttribute('href') === '#top' ? 0 : -80, duration: 1.4 });
+  }));
+
+  /* ── Motion: scroll progress bar ── */
+  scroll(mAnimate('#scroll-progress', { scaleX: [0, 1] }, { ease: 'linear' }));
+
+  /* ── Nav: hides on scroll down, returns on scroll up (glass state is set in initNav) ── */
+  const nav = document.getElementById('nav');
+  ScrollTrigger.create({
+    start: 0, end: 'max',
+    onUpdate: self => nav.classList.toggle('hidden', self.direction === 1 && self.scroll() > 600)
+  });
+
+  /* ── Hero entrance: masked word reveal with SplitText ── */
+  const heroTitle = document.getElementById('heroTitle');
+  const heroTl = gsap.timeline({ defaults: { ease: 'expo.out' }, delay: 0.1 });
+  // Split only once Inter has loaded, or line/word boundaries come out wrong.
+  const fontsReady = (document.fonts && document.fonts.ready) || Promise.resolve();
+  fontsReady.then(() => {
+    SplitText.create(heroTitle, {
+      type: 'words', mask: 'words',
+      onSplit(self) {
+        gsap.set(heroTitle, { opacity: 1 });
+        gsap.from(self.words, { yPercent: 110, duration: 1.1, stagger: 0.06, ease: 'expo.out' });
+      }
+    });
+    initSplitHeadings();
+  });
+  heroTl
+    .fromTo('.hero-copy > *:not(.hero-title)', { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.9, stagger: 0.08 }, 0.25)
+    .fromTo('.stage', { opacity: 0, y: 60 }, { opacity: 1, y: 0, duration: 1.4 }, 0.45);
+
+  /* Product window tilts flat as the hero scrolls away (scrubbed). */
+  gsap.fromTo('#window', { rotateX: 16, scale: 0.94 }, {
+    rotateX: 0, scale: 1, ease: 'none',
+    scrollTrigger: { trigger: '.stage', start: 'top 95%', end: 'top 25%', scrub: true }
+  });
+  gsap.to('.blob-a', { x: 80, y: 40, duration: 9, ease: 'sine.inOut', yoyo: true, repeat: -1 });
+  gsap.to('.blob-b', { x: -70, y: -30, duration: 11, ease: 'sine.inOut', yoyo: true, repeat: -1 });
+  gsap.to('.hero-bg', { yPercent: 18, ease: 'none', scrollTrigger: { trigger: '.hero', start: 'top top', end: 'bottom top', scrub: true } });
+
+  /* Cursor spotlight on the hero background (CSS variables, rAF-throttled). */
+  const hero = document.getElementById('hero'), spot = hero.querySelector('.spotlight');
+  let spotRaf = 0;
+  hero.addEventListener('pointermove', e => {
+    cancelAnimationFrame(spotRaf);
+    spotRaf = requestAnimationFrame(() => {
+      const r = hero.getBoundingClientRect();
+      spot.style.setProperty('--sx', `${e.clientX - r.left}px`);
+      spot.style.setProperty('--sy', `${e.clientY - r.top}px`);
+    });
+  });
+
+  /* ── Section headings: line-by-line masked reveal on scroll ── */
+  function initSplitHeadings() {
+    document.querySelectorAll('[data-split]').forEach(el => {
+      SplitText.create(el, {
+        type: 'lines', mask: 'lines', autoSplit: true,
+        onSplit(self) {
+          return gsap.from(self.lines, {
+            yPercent: 105, duration: 1, ease: 'expo.out', stagger: 0.08,
+            scrollTrigger: { trigger: el, start: 'top 85%', once: true }
+          });
+        }
+      });
+    });
+    ScrollTrigger.refresh();
+  }
+
+  /* ── Motion: generic reveals (staggered within groups) ── */
+  const revealed = new WeakSet();
+  document.querySelectorAll('[data-reveal-group]').forEach(group => {
+    const items = Array.from(group.querySelectorAll(':scope > [data-reveal]'));
+    items.forEach(i => revealed.add(i));
+    inView(group, () => {
+      mAnimate(items, { opacity: [0, 1], y: [28, 0], filter: ['blur(6px)', 'blur(0px)'] },
+        { duration: 0.8, delay: Motion.stagger(0.07), ease: [0.16, 1, 0.3, 1] });
+    }, { amount: 0.15 });
+  });
+  document.querySelectorAll('[data-reveal]').forEach(el => {
+    if (revealed.has(el) || el.classList.contains('stage')) return;
+    inView(el, () => { mAnimate(el, { opacity: [0, 1], y: [22, 0] }, { duration: 0.8, ease: [0.16, 1, 0.3, 1] }); }, { amount: 0.3 });
+  });
+
+  /* ── Bento: cursor-following spotlight border ── */
+  document.querySelectorAll('[data-tile]').forEach(tile => {
+    tile.addEventListener('pointermove', e => {
+      const r = tile.getBoundingClientRect();
+      tile.style.setProperty('--mx', `${e.clientX - r.left}px`);
+      tile.style.setProperty('--my', `${e.clientY - r.top}px`);
+    });
+  });
+
+  /* Bento visuals come alive when they enter the viewport. */
+  inView('#scrambleSql', el => {
+    gsap.to(el, { duration: 2.2, scrambleText: { text: el.textContent, chars: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ_()*,.', revealDelay: 0.3, speed: 0.5 } });
+  });
+  inView('#checks', el => {
+    mAnimate(el.querySelectorAll('.ok'), { scale: [0, 1], opacity: [0, 1] }, { type: spring, stiffness: 400, damping: 18, delay: Motion.stagger(0.25, { startDelay: 0.3 }) });
+  });
+  inView('#cost', el => {
+    gsap.from(el.querySelector('.before .fill'), { scaleX: 0, duration: 1, ease: 'power3.out' });
+    gsap.from(el.querySelector('.after .fill'), { scaleX: 0, duration: 1.2, delay: 0.5, ease: 'power3.out' });
+  });
+  inView('#bars', el => {
+    gsap.from(el.children, { scaleY: 0, duration: 0.9, ease: 'back.out(1.6)', stagger: 0.07 });
+  });
+  inView('#formats', el => {
+    mAnimate(el.children, { y: [14, 0], opacity: [0, 1] }, { type: spring, stiffness: 300, damping: 20, delay: Motion.stagger(0.08) });
+  });
+
+  /* ── Pinned "How it works": scroll through the four steps ── */
+  const mm = gsap.matchMedia();
+  // Two conditions so the timeline is rebuilt when the compact (short
+  // viewport) layout switches on or off.
+  mm.add({ tall: '(min-width: 901px) and (min-height: 861px)', compact: '(min-width: 901px) and (max-height: 860px)' }, ctx => {
+    const compact = ctx.conditions.compact;
+    const steps = gsap.utils.toArray('.how-step');
+    const panels = gsap.utils.toArray('.how-stage .panel');
+    const last = steps.length - 1;
+    steps.forEach((s, i) => s.classList.toggle('on', i === 0));
+    gsap.set(panels, { opacity: 0, y: 40, scale: 0.96 });
+    gsap.set(panels[0], { opacity: 1, y: 0, scale: 1 });
+    // The rail fills from the first step's dot to the last one's. In compact
+    // mode only the active step is expanded, so the last dot's resting place
+    // is three collapsed steps down.
+    const rail = document.getElementById('howRail').parentElement;
+    const dot = (compact ? 24 : 28) - rail.offsetTop;
+    const lastTop = compact ? last * (steps[1].offsetTop - steps[0].offsetTop - steps[0].offsetHeight + steps[1].offsetHeight) : steps[last].offsetTop;
+    const tl = gsap.timeline({
+      defaults: { ease: 'power2.inOut' },
+      scrollTrigger: {
+        trigger: '#how-it-works', start: 'top top', end: '+=' + (panels.length * 70) + '%',
+        pin: '#how-it-works', scrub: 0.6, anticipatePin: 1,
+        // Follow the scrubbed timeline (not raw scroll progress) so the
+        // highlighted step always matches the panel on screen.
+        onUpdate: () => {
+          const idx = Math.max(0, Math.min(last, Math.floor(tl.time() + 0.25)));
+          steps.forEach((s, i) => s.classList.toggle('on', i === idx));
+        }
+      }
+    });
+    tl.fromTo('#howRail', { scaleY: dot / rail.offsetHeight }, { scaleY: (lastTop + dot) / rail.offsetHeight, ease: 'none', duration: last }, 0);
+    panels.forEach((p, i) => {
+      if (i === 0) return;
+      tl.to(panels[i - 1], { opacity: 0, y: -40, scale: 0.96, duration: 0.5 }, i - 0.5)
+        .to(p, { opacity: 1, y: 0, scale: 1, duration: 0.5 }, i - 0.5);
+    });
+    return () => steps.forEach((s, i) => s.classList.toggle('on', i === 0));
+  });
+
+  /* ── Question marquee: infinite loop whose speed follows scroll velocity ── */
+  const loops = [];
+  document.querySelectorAll('.marquee-track').forEach(track => {
+    track.innerHTML += track.innerHTML; // duplicate for a seamless loop
+    const dir = Number(track.dataset.dir) || -1;
+    const tween = gsap.fromTo(track, { xPercent: dir < 0 ? 0 : -50 }, { xPercent: dir < 0 ? -50 : 0, duration: 40, ease: 'none', repeat: -1 });
+    loops.push(tween);
+    track.addEventListener('mouseenter', () => gsap.to(tween, { timeScale: 0.15, duration: 0.6 }));
+    track.addEventListener('mouseleave', () => gsap.to(tween, { timeScale: 1, duration: 0.6 }));
+  });
+  lenis.on('scroll', ({ velocity }) => {
+    const boost = 1 + Math.min(Math.abs(velocity) / 12, 4);
+    loops.forEach(t => gsap.to(t, { timeScale: boost, duration: 0.3, overwrite: true, onComplete: () => gsap.to(t, { timeScale: 1, duration: 1.2 }) }));
+  });
+
+  /* ── Stats count up ── */
+  document.querySelectorAll('[data-count]').forEach(el => {
+    const target = Number(el.dataset.count);
+    const obj = { v: 0 };
+    el.textContent = '0';
+    ScrollTrigger.create({
+      trigger: el, start: 'top 90%', once: true,
+      onEnter: () => gsap.to(obj, { v: target, duration: 1.4, ease: 'power3.out', onUpdate: () => { el.textContent = Math.round(obj.v); } })
+    });
+  });
+
+  /* ── FAQ: animate the answer open (Motion) ── */
+  document.querySelectorAll('.faq details').forEach(d => d.addEventListener('toggle', () => {
+    if (d.open) mAnimate(d.querySelector('.answer'), { opacity: [0, 1], y: [-8, 0] }, { duration: 0.35, ease: [0.16, 1, 0.3, 1] });
+  }));
+
+  /* ── Magnetic buttons (Motion springs) ── */
+  if (window.matchMedia('(hover: hover)').matches) {
+    document.querySelectorAll('.magnetic').forEach(btn => {
+      btn.addEventListener('pointermove', e => {
+        const r = btn.getBoundingClientRect();
+        mAnimate(btn, { x: (e.clientX - r.left - r.width / 2) * 0.25, y: (e.clientY - r.top - r.height / 2) * 0.3 }, { type: spring, stiffness: 250, damping: 15 });
+      });
+      btn.addEventListener('pointerleave', () => mAnimate(btn, { x: 0, y: 0 }, { type: spring, stiffness: 300, damping: 12 }));
+    });
+
+    /* Product window: gentle 3D tilt toward the cursor (inner element so it
+       doesn't fight the scroll-scrubbed transform on the outer one). */
+    const stage = document.querySelector('.stage'), win = document.querySelector('#window > div');
+    stage.addEventListener('pointermove', e => {
+      const r = stage.getBoundingClientRect();
+      const px = (e.clientX - r.left) / r.width - 0.5, py = (e.clientY - r.top) / r.height - 0.5;
+      mAnimate(win, { rotateY: px * 4, rotateX: -py * 3 }, { type: spring, stiffness: 120, damping: 20 });
+    });
+    stage.addEventListener('pointerleave', () => mAnimate(win, { rotateY: 0, rotateX: 0 }, { type: spring, stiffness: 120, damping: 20 }));
+  }
+
+  window.addEventListener('load', () => ScrollTrigger.refresh());
+});
+
+/* Product tour: tabbed real screenshots + a screen recording. */
+function initTour() {
+  const tabs = Array.from(document.querySelectorAll('.tour-tab'));
+  const panels = Array.from(document.querySelectorAll('.tour-panel'));
+  const video = document.getElementById('tourVideo');
+  if (!tabs.length || !video) return;
+  const META = [
+    ['localhost:5000/dashboard', '<b>20-second walkthrough.</b> Dashboard → 3D schema → a question answered with SQL and a chart.'],
+    ['localhost:5000/dashboard', '<b>Dashboard.</b> Query volume, success rate and recent activity at a glance.'],
+    ['localhost:5000/query', '<b>Ask a question.</b> Plain English in; SQL, an explanation, results and a chart out.'],
+    ['localhost:5000/schema-explorer', '<b>3D schema.</b> Orbit your tables and follow the foreign keys between them.'],
+    ['localhost:5000/history', '<b>History.</b> Every question is kept. Search it, filter it, star the good ones.'],
+  ];
+  const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (reduce) video.controls = true;
+  let current = 0, inView = false;
+  const syncVideo = () => {
+    if (reduce) return;
+    if (current === 0 && inView) video.play().catch(() => { video.controls = true; });
+    else video.pause();
+  };
+  function show(i) {
+    current = i;
+    tabs.forEach((t, k) => { t.classList.toggle('on', k === i); t.setAttribute('aria-selected', k === i); t.tabIndex = k === i ? 0 : -1; });
+    panels.forEach((p, k) => p.classList.toggle('on', k === i));
+    document.getElementById('tourUrl').textContent = META[i][0];
+    document.getElementById('tourCaption').innerHTML = META[i][1];
+    syncVideo();
+  }
+  tabs.forEach((t, i) => {
+    t.addEventListener('click', () => show(i));
+    t.addEventListener('keydown', e => {
+      if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return;
+      const n = (i + (e.key === 'ArrowRight' ? 1 : tabs.length - 1)) % tabs.length;
+      show(n); tabs[n].focus();
+    });
+  });
+  new IntersectionObserver(([e]) => { inView = e.isIntersecting; syncVideo(); }, { threshold: 0.35 })
+    .observe(document.getElementById('tourFrame'));
+}
+
+/* Sliding highlight behind the active nav link (tracks the section in view). */
+function initNavPill() {
+  const wrap = document.getElementById('navLinks');
+  if (!wrap) return;
+  const pill = wrap.querySelector('.pill'), links = Array.from(wrap.querySelectorAll('a'));
+  function moveTo(a) {
+    if (!a) { pill.style.opacity = 0; return; }
+    pill.style.opacity = 1;
+    pill.style.left = a.offsetLeft + 'px';
+    pill.style.width = a.offsetWidth + 'px';
+    pill.style.transition = 'left .35s cubic-bezier(.16,1,.3,1), width .35s cubic-bezier(.16,1,.3,1), opacity .2s';
+  }
+  let active = null;
+  links.forEach(a => {
+    a.addEventListener('mouseenter', () => moveTo(a));
+    a.addEventListener('mouseleave', () => moveTo(active));
+  });
+  const io = new IntersectionObserver(entries => {
+    entries.forEach(en => {
+      if (!en.isIntersecting) return;
+      active = links.find(a => a.getAttribute('href') === '#' + en.target.id) || null;
+      links.forEach(a => a.classList.toggle('active', a === active));
+      moveTo(active);
+    });
+  }, { rootMargin: '-45% 0px -50% 0px' });
+  links.forEach(a => { const s = document.querySelector(a.getAttribute('href')); if (s) io.observe(s); });
+}
+
+/* ════════ Scripted product demo: question → SQL → validation → results ════════ */
+const DEMO = [
+  {
+    q: 'Top 5 customers by total order value', tables: ['customers', 'orders'],
+    sql: [
+      '<span class="cm">-- generated · validated · optimized</span>',
+      '<span class="kw">SELECT</span> c.name, <span class="fn">SUM</span>(o.total) <span class="kw">AS</span> revenue',
+      '<span class="kw">FROM</span> customers c <span class="kw">JOIN</span> orders o <span class="kw">ON</span> o.customer_id = c.id',
+      '<span class="kw">GROUP BY</span> c.id <span class="kw">ORDER BY</span> revenue <span class="kw">DESC</span>',
+      '<span class="kw">LIMIT</span> <span class="lit">5</span>;'
+    ],
+    /* Results below are the real output of this SQL on the bundled sample store. */
+    meta: '0.01s · 5 rows', cols: ['name', 'revenue'],
+    rows: [['Priya Sharma', 612.0], ['Liam Nguyen', 354.49], ['Kenji Tanaka', 279.0], ['Sofia Rossi', 267.9], ['Amara Okafor', 183.98]]
+  },
+  {
+    q: 'Revenue by product category', tables: ['order_items', 'products'],
+    sql: [
+      '<span class="cm">-- generated · validated · optimized</span>',
+      '<span class="kw">SELECT</span> p.category, <span class="fn">SUM</span>(oi.quantity * oi.unit_price) <span class="kw">AS</span> revenue',
+      '<span class="kw">FROM</span> order_items oi',
+      '<span class="kw">JOIN</span> products p <span class="kw">ON</span> p.id = oi.product_id',
+      '<span class="kw">GROUP BY</span> p.category <span class="kw">ORDER BY</span> revenue <span class="kw">DESC</span>;'
+    ],
+    meta: '0.01s · 6 rows', cols: ['category', 'revenue'],
+    rows: [['Displays', 659.0], ['Accessories', 447.94], ['Office', 368.85], ['Audio', 298.0], ['Storage', 238.0], ['Video', 59.9]]
+  },
+  {
+    q: 'Average order value by country', tables: ['orders', 'customers'],
+    sql: [
+      '<span class="cm">-- generated · validated · optimized</span>',
+      '<span class="kw">SELECT</span> c.country, <span class="fn">AVG</span>(o.total) <span class="kw">AS</span> avg_order',
+      '<span class="kw">FROM</span> orders o <span class="kw">JOIN</span> customers c <span class="kw">ON</span> c.id = o.customer_id',
+      '<span class="kw">GROUP BY</span> c.country <span class="kw">ORDER BY</span> avg_order <span class="kw">DESC</span>',
+      '<span class="kw">LIMIT</span> <span class="lit">5</span>;'
+    ],
+    meta: '0.01s · 5 rows', cols: ['country', 'avg_order'],
+    rows: [['India', 306.0], ['Japan', 279.0], ['Australia', 177.25], ['Italy', 133.95], ['Brazil', 119.0]]
+  }
+];
+
+function initDemo(animate) {
+  const $ = id => document.getElementById(id);
+  const fmt = v => typeof v === 'number' ? v.toLocaleString(undefined, { minimumFractionDigits: v % 1 ? 2 : 0, maximumFractionDigits: 2 }) : v;
+
+  function paint(s) {
+    $('dQ').textContent = s.q;
+    $('dSql').innerHTML = s.sql.map(l => `<span class="ln"><span>${l}</span></span>`).join('');
+    $('dBadges').innerHTML = `<span class="badge badge-success">✓ Validated</span><span class="badge badge-info">Optimized</span><span class="badge badge-neutral">${s.meta}</span>`;
+    $('dHead').innerHTML = `<tr>${s.cols.map((c, i) => `<th class="${i ? 'num' : ''}">${c}</th>`).join('')}</tr>`;
+    $('dBody').innerHTML = s.rows.map(r => `<tr>${r.map((c, i) => `<td class="${i ? 'num' : ''}">${fmt(c)}</td>`).join('')}</tr>`).join('');
+    const max = Math.max(...s.rows.map(r => r[1]));
+    $('dChart').innerHTML = s.rows.map(r => `<span class="bar" style="height:${Math.max(8, r[1] / max * 100)}%"></span>`).join('');
+    document.querySelectorAll('.w-side .tbl').forEach(t => t.classList.toggle('hot', s.tables.includes(t.dataset.tbl)));
+  }
+
+  if (!animate) { paint(DEMO[0]); return; }
+
+  let i = 0, current = null, onScreen = true;
+  // Only run the demo while the window is on screen (one trigger for all loops).
+  ScrollTrigger.create({
+    trigger: '#window', start: 'top bottom', end: 'bottom top',
+    onToggle: self => { onScreen = self.isActive; if (current) onScreen ? current.resume() : current.pause(); }
+  });
+  function play() {
+    const s = DEMO[i % DEMO.length];
+    paint(s);
+    const q = $('dQ'), status = $('dStatus'), typed = { n: 0 };
+    q.textContent = '';
+    const tl = gsap.timeline({ onComplete: () => { i++; play(); } });
+    // Clear only what GSAP animates: 'all' also wiped the bars' inline heights.
+    tl.set(['#dSql .ln > span', '#dBadges > *', '#dBody tr', '#dChart .bar'], { clearProps: 'transform,opacity' })
+      .set('#dSql .ln > span', { yPercent: 110 })
+      .set('#dBadges > *', { scale: 0.6, opacity: 0 })
+      .set('#dBody tr', { opacity: 0, x: -10 })
+      .set('#dChart .bar', { scaleY: 0 })
+      .call(() => { status.innerHTML = '<span class="dot" style="background:var(--text-3)"></span>Typing…'; })
+      .to(typed, { n: s.q.length, duration: s.q.length * 0.035, ease: 'none', onUpdate: () => { q.textContent = s.q.slice(0, Math.round(typed.n)); } })
+      .call(() => { status.innerHTML = '<span class="spinner"></span>Generating SQL…'; }, null, '+=0.25')
+      .to('#dSql .ln > span', { yPercent: 0, duration: 0.6, ease: 'expo.out', stagger: 0.09 }, '+=0.6')
+      .call(() => { status.innerHTML = '<span class="spinner"></span>Validating and optimizing…'; })
+      .to('#dBadges > *', { scale: 1, opacity: 1, duration: 0.5, ease: 'back.out(2)', stagger: 0.1 }, '+=0.35')
+      .call(() => { status.innerHTML = `<span class="dot dot-success"></span>Done · ${s.meta}`; })
+      .to('#dBody tr', { opacity: 1, x: 0, duration: 0.45, ease: 'power3.out', stagger: 0.06 }, '+=0.1')
+      .to('#dChart .bar', { scaleY: 1, duration: 0.8, ease: 'expo.out', stagger: 0.06 }, '<0.1')
+      .to({}, { duration: 3.4 })
+      .to(['#dSql', '#dBadges', '.demo-results'], { opacity: 0, duration: 0.35 })
+      .set(['#dSql', '#dBadges', '.demo-results'], { opacity: 1 });
+    current = tl;
+    if (!onScreen) tl.pause();
+  }
+  play();
+}
+</script>
+{% endblock %}

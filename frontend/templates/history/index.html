@@ -1,0 +1,246 @@
+{% extends 'base.html' %}
+{% block title %}History · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .hist-filters { display: flex; gap: 10px; flex-wrap: wrap; }
+  .hist-filters .search { width: 260px; }
+  .hist-row .sql-preview { margin-top: 2px; }
+  .hist-side { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .detail-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+  .detail-stat { padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); }
+  .detail-stat .k { font-size: 11.5px; color: var(--text-3); }
+  .detail-stat .v { font-size: 14px; font-weight: 600; color: var(--text); margin-top: 2px; }
+  .detail-question { font-size: 15px; font-weight: 500; color: var(--text); line-height: 1.5; }
+  @media (max-width: 640px) {
+    .hist-filters, .hist-filters .search { width: 100%; }
+    .hist-filters .select { flex: 1; }
+    .hist-row .hide-sm { display: none; }
+    .detail-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .modal-footer { flex-wrap: wrap; }
+    .modal-footer .btn { flex: 1; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Activity</p>
+        <h1 class="page-title">Query history</h1>
+        <p class="page-subtitle">Every question you've asked, with the SQL it produced.</p>
+      </div>
+      <div class="hist-filters">
+        <div class="search">
+          <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+          <input type="search" id="searchInput" class="input" placeholder="Search questions or SQL" aria-label="Search history" />
+        </div>
+        <select id="statusFilter" class="select auto" aria-label="Filter by status">
+          <option value="">All statuses</option>
+          <option value="success">Successful</option>
+          <option value="error">Failed</option>
+        </select>
+      </div>
+    </div>
+
+    <section class="card">
+      <div id="historyList" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+    </section>
+    <div id="paginationArea" class="pagination" hidden></div>
+  </div>
+
+  <!-- Detail modal -->
+  <div id="detailModal" class="modal-backdrop" aria-hidden="true">
+    <div class="modal wide" role="dialog" aria-modal="true" aria-labelledby="detailTitle">
+      <div class="modal-header">
+        <div>
+          <h2 class="modal-title" id="detailTitle">Query details</h2>
+          <p class="modal-desc" id="detailDate"></p>
+        </div>
+        <button type="button" class="btn-icon" aria-label="Close" onclick="hideModal('detailModal')">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+        </button>
+      </div>
+      <div class="modal-body stack" id="detailContent"></div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-danger-soft" id="detailDelete" style="margin-right:auto;">Delete</button>
+        <button type="button" class="btn btn-secondary" id="detailBookmark"></button>
+        <button type="button" class="btn btn-primary" id="detailRun">
+          <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 3l14 9-14 9V3z"/></svg>
+          Run again
+        </button>
+      </div>
+    </div>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+const PER_PAGE = 15;
+const STAR = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.05 2.93c.3-.92 1.6-.92 1.9 0l1.52 4.67a1 1 0 00.95.69h4.91c.97 0 1.37 1.24.59 1.81l-3.98 2.89a1 1 0 00-.36 1.12l1.52 4.67c.3.92-.75 1.69-1.54 1.12l-3.98-2.89a1 1 0 00-1.17 0l-3.98 2.89c-.78.57-1.84-.2-1.54-1.12l1.52-4.67a1 1 0 00-.36-1.12L2.03 10.1c-.78-.57-.38-1.81.59-1.81h4.91a1 1 0 00.95-.69l1.52-4.67z"/>';
+let currentPage = 1, searchTimer = null, items = new Map(), detailId = null;
+
+function starSvg(on) { return `<svg width="17" height="17" fill="${on ? 'currentColor' : 'none'}" stroke="currentColor" viewBox="0 0 24 24">${STAR}</svg>`; }
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('searchInput').addEventListener('input', () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(() => { currentPage = 1; loadHistory(); }, 300);
+  });
+  document.getElementById('statusFilter').addEventListener('change', () => { currentPage = 1; loadHistory(); });
+
+  document.getElementById('historyList').addEventListener('click', e => {
+    const star = e.target.closest('[data-bookmark]');
+    if (star) { e.stopPropagation(); toggleBookmark(Number(star.dataset.bookmark)); return; }
+    const row = e.target.closest('[data-id]');
+    if (row) showDetail(Number(row.dataset.id));
+  });
+  document.getElementById('historyList').addEventListener('keydown', e => {
+    if (e.key !== 'Enter' || e.target.closest('[data-bookmark]')) return;
+    const row = e.target.closest('[data-id]');
+    if (row) showDetail(Number(row.dataset.id));
+  });
+  document.getElementById('paginationArea').addEventListener('click', e => {
+    const b = e.target.closest('[data-page]');
+    if (b && !b.disabled) { currentPage = Number(b.dataset.page); loadHistory(); window.scrollTo({ top: 0 }); }
+  });
+
+  document.getElementById('detailRun').addEventListener('click', () => {
+    const q = items.get(detailId);
+    if (!q) return;
+    sessionStorage.setItem('prefill_question', q.natural_language || '');
+    location.href = '/query';
+  });
+  document.getElementById('detailBookmark').addEventListener('click', () => toggleBookmark(detailId));
+  document.getElementById('detailDelete').addEventListener('click', deleteDetail);
+
+  loadHistory();
+});
+
+async function loadHistory() {
+  const search = document.getElementById('searchInput').value.trim();
+  const status = document.getElementById('statusFilter').value;
+  const params = new URLSearchParams({ page: currentPage, per_page: PER_PAGE, search });
+  if (status) params.set('status', status);
+  const { ok, data } = await apiJson(`/api/history?${params}`);
+  const el = document.getElementById('historyList');
+  const pa = document.getElementById('paginationArea');
+  if (!ok) { reportError(data, 'Could not load history'); el.innerHTML = ''; return; }
+
+  items = new Map((data.items || []).map(q => [q.id, q]));
+  if (!data.items || !data.items.length) {
+    pa.hidden = true;
+    el.innerHTML = (search || status)
+      ? `<div class="empty-state">
+          <span class="icon-tile tone-neutral"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg></span>
+          <p class="title">No matching queries</p><p class="desc">Try a different search term or status filter.</p></div>`
+      : `<div class="empty-state">
+          <span class="icon-tile tone-accent"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg></span>
+          <p class="title">No queries yet</p><p class="desc">Questions you ask on the Query page are saved here automatically.</p>
+          <a href="/query" class="btn btn-primary btn-sm">Ask a question</a></div>`;
+    return;
+  }
+
+  el.innerHTML = data.items.map(q => {
+    const okStatus = q.status === 'success';
+    const sql = q.optimized_sql || q.generated_sql || '';
+    const meta = [timeAgo(q.created_at)];
+    if (q.row_count != null) meta.push(`${q.row_count} rows`);
+    if (q.execution_time != null) meta.push(`${q.execution_time}s`);
+    return `
+    <div class="list-item clickable hist-row" data-id="${q.id}" tabindex="0" role="button" aria-label="Open query details">
+      <span class="dot ${okStatus ? 'dot-success' : 'dot-error'}"></span>
+      <div class="grow">
+        <div class="list-title truncate">${esc(q.natural_language)}</div>
+        ${sql ? `<div class="code-inline truncate sql-preview">${esc(sql)}</div>` : ''}
+        <div class="list-meta" title="${esc(fullDate(q.created_at))}">${esc(meta.join(' · '))}</div>
+      </div>
+      <div class="hist-side">
+        <span class="badge ${okStatus ? 'badge-success' : 'badge-error'} hide-sm">${okStatus ? 'Success' : 'Failed'}</span>
+        <button type="button" class="btn-icon ${q.bookmarked ? 'on' : ''}" data-bookmark="${q.id}"
+          aria-pressed="${q.bookmarked ? 'true' : 'false'}" data-tooltip="${q.bookmarked ? 'Remove bookmark' : 'Bookmark'}"
+          aria-label="${q.bookmarked ? 'Remove bookmark' : 'Bookmark'}">${starSvg(q.bookmarked)}</button>
+      </div>
+    </div>`;
+  }).join('');
+
+  pa.hidden = false;
+  const pages = Math.max(data.pages || 1, 1);
+  pa.innerHTML = `
+    <span class="small muted">Page ${data.current_page} of ${pages} · ${data.total} ${data.total === 1 ? 'query' : 'queries'}</span>
+    <div class="page-btns">
+      <button type="button" class="page-btn" data-page="${currentPage - 1}" ${currentPage <= 1 ? 'disabled' : ''} aria-label="Previous page">‹ Prev</button>
+      <button type="button" class="page-btn" data-page="${currentPage + 1}" ${currentPage >= pages ? 'disabled' : ''} aria-label="Next page">Next ›</button>
+    </div>`;
+}
+
+async function toggleBookmark(id) {
+  if (!id) return;
+  const { ok, data } = await apiJson('/api/bookmarks/toggle', { method: 'POST', body: JSON.stringify({ query_id: id }) });
+  if (!ok || !data.success) { reportError(data, 'Could not update bookmark'); return; }
+  const q = items.get(id);
+  if (q) q.bookmarked = data.bookmarked;
+  const btn = document.querySelector(`[data-bookmark="${id}"]`);
+  if (btn) {
+    btn.classList.toggle('on', data.bookmarked);
+    btn.innerHTML = starSvg(data.bookmarked);
+    btn.setAttribute('aria-pressed', data.bookmarked ? 'true' : 'false');
+    btn.dataset.tooltip = data.bookmarked ? 'Remove bookmark' : 'Bookmark';
+    btn.setAttribute('aria-label', btn.dataset.tooltip);
+  }
+  if (id === detailId) renderBookmarkButton(data.bookmarked);
+  showToast(data.bookmarked ? 'Added to bookmarks' : 'Removed from bookmarks', data.bookmarked ? 'success' : 'info');
+}
+
+function renderBookmarkButton(on) {
+  document.getElementById('detailBookmark').innerHTML = `${starSvg(on)}${on ? 'Bookmarked' : 'Bookmark'}`;
+}
+
+async function showDetail(id) {
+  const { ok, data: q } = await apiJson(`/api/history/${id}`);
+  if (!ok) { reportError(q, 'Could not load query'); return; }
+  detailId = id;
+  const cached = items.get(id);
+  if (cached) Object.assign(cached, q); else items.set(id, q);
+
+  const okStatus = q.status === 'success';
+  document.getElementById('detailDate').textContent = fullDate(q.created_at);
+  const optimized = q.optimized_sql && q.optimized_sql !== q.generated_sql;
+  document.getElementById('detailContent').innerHTML = `
+    <div>
+      <p class="section-title" style="margin-bottom:6px;">Question</p>
+      <p class="detail-question">${esc(q.natural_language)}</p>
+    </div>
+    <div class="detail-grid">
+      <div class="detail-stat"><div class="k">Status</div><div class="v"><span class="badge ${okStatus ? 'badge-success' : 'badge-error'}">${okStatus ? 'Success' : 'Failed'}</span></div></div>
+      <div class="detail-stat"><div class="k">Rows</div><div class="v">${q.row_count ?? '–'}</div></div>
+      <div class="detail-stat"><div class="k">Execution time</div><div class="v">${q.execution_time != null ? esc(q.execution_time) + 's' : '–'}</div></div>
+      <div class="detail-stat"><div class="k">Asked</div><div class="v" title="${esc(fullDate(q.created_at))}">${esc(timeAgo(q.created_at))}</div></div>
+    </div>
+    ${q.error_message ? `<div class="alert alert-error"><div><div class="alert-title">Error</div>${esc(q.error_message)}</div></div>` : ''}
+    ${q.generated_sql ? `<div><p class="section-title" style="margin-bottom:6px;">Generated SQL</p><pre class="sql-block">${esc(q.generated_sql)}</pre></div>` : ''}
+    ${optimized ? `<div><p class="section-title" style="margin-bottom:6px;">Optimized SQL</p><pre class="sql-block">${esc(q.optimized_sql)}</pre></div>` : ''}
+    ${q.explanation ? `<div class="alert alert-info"><div><div class="alert-title">What this query does</div>${esc(q.explanation)}</div></div>` : ''}`;
+  renderBookmarkButton(!!q.bookmarked);
+  showModal('detailModal');
+}
+
+async function deleteDetail() {
+  if (!detailId) return;
+  const yes = await confirmAction({
+    title: 'Delete this query?',
+    message: 'It will be removed from your history and bookmarks. This cannot be undone.',
+    confirmText: 'Delete'
+  });
+  if (!yes) return;
+  const { ok, data } = await apiJson(`/api/history/${detailId}`, { method: 'DELETE' });
+  if (!ok || !data.success) { reportError(data, 'Could not delete query'); return; }
+  hideModal('detailModal');
+  showToast('Query deleted', 'info');
+  if (items.size === 1 && currentPage > 1) currentPage--;
+  detailId = null;
+  loadHistory();
+}
+</script>
+{% endblock %}

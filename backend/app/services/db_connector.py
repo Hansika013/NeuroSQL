@@ -1,0 +1,268 @@
+import os
+import re
+import time
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote_plus
+
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import SQLAlchemyError
+
+_active_engines: Dict[int, Any] = {}
+
+SUPPORTED_DB_TYPES = ('mysql', 'postgresql', 'sqlite')
+
+# Database types that need network coordinates and credentials. SQLite is a
+# local file, so it needs none of them.
+SERVER_DB_TYPES = ('mysql', 'postgresql')
+
+# Identifiers we are willing to interpolate into SQL after checking them
+# against the live schema.
+_IDENTIFIER_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_$]*$')
+
+# Hard ceiling on rows pulled back into the browser for a single query.
+MAX_RESULT_ROWS = 5000
+
+
+def get_connection_url(db_type: str, host: str, port: int, database: str,
+                       username: str, password: str) -> str:
+    # Credentials are percent-encoded: an '@', ':' or '/' in a password used to
+    # corrupt the URL and produce a baffling connection error.
+    if db_type == 'sqlite':
+        # `database` holds a file path here; SQLite needs no host, port or
+        # credentials. A relative path is resolved to an absolute one so the
+        # engine points at the same file regardless of the process's cwd.
+        path = os.path.abspath(os.path.expanduser(str(database or '').strip()))
+        return f"sqlite:///{path}"
+    user = quote_plus(str(username or ''))
+    pwd = quote_plus(str(password or ''))
+    if db_type == 'mysql':
+        return f"mysql+pymysql://{user}:{pwd}@{host}:{port}/{database}"
+    elif db_type == 'postgresql':
+        return f"postgresql+psycopg2://{user}:{pwd}@{host}:{port}/{database}"
+    raise ValueError(f"Unsupported database type: {db_type}")
+
+
+def _connect_args(db_type: str) -> Dict[str, Any]:
+    if db_type == 'sqlite':
+        # The dev server is threaded; without this a connection opened on one
+        # worker thread raises "SQLite objects created in a thread can only be
+        # used in that same thread" when the pool hands it to another.
+        return {"check_same_thread": False}
+    if db_type == 'mysql':
+        return {"connect_timeout": 10}
+    # psycopg2 spells it the same way but also wants a statement timeout so a
+    # runaway query cannot pin a worker forever.
+    return {"connect_timeout": 10, "options": "-c statement_timeout=30000"}
+
+
+def connect_database(connection_id: int, db_type: str, host: str, port: int,
+                     database: str, username: str, password: str) -> Dict[str, Any]:
+    try:
+        url = get_connection_url(db_type, host, port, database, username, password)
+        engine = create_engine(url, pool_pre_ping=True, pool_recycle=1800,
+                               connect_args=_connect_args(db_type))
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+    except Exception as e:
+        return {"success": False, "message": _friendly_error(e)}
+
+    # Only replace a working engine once the new one has proven itself.
+    disconnect_database(connection_id)
+    _active_engines[connection_id] = engine
+    return {"success": True, "message": "Connected successfully"}
+
+
+def test_connection(db_type: str, host: str, port: int, database: str,
+                    username: str, password: str) -> Dict[str, Any]:
+    """Validate credentials without registering a persistent engine."""
+    engine = None
+    try:
+        url = get_connection_url(db_type, host, port, database, username, password)
+        engine = create_engine(url, pool_pre_ping=True,
+                               connect_args=_connect_args(db_type))
+        with engine.connect() as conn:
+            conn.execute(text("SELECT 1"))
+        return {"success": True, "message": "Connection successful"}
+    except Exception as e:
+        return {"success": False, "message": _friendly_error(e)}
+    finally:
+        if engine is not None:
+            engine.dispose()
+
+
+def disconnect_database(connection_id: int):
+    engine = _active_engines.pop(connection_id, None)
+    if engine is not None:
+        try:
+            engine.dispose()
+        except Exception:
+            pass
+
+
+def get_engine(connection_id: int):
+    return _active_engines.get(connection_id)
+
+
+def resolve_engine(conn) -> Optional[Any]:
+    """Return a live engine for a DatabaseConnection row, reconnecting if needed.
+
+    Engines only live in this process's memory, so after a restart (or after an
+    idle pool drop) every saved connection looked 'disconnected' and schema
+    browsing, previews and queries all failed with "No active connection".
+    Rebuilding from the stored credentials makes saved connections survive a
+    restart.
+    """
+    if conn is None:
+        return None
+    engine = _active_engines.get(conn.id)
+    if engine is not None:
+        return engine
+    result = connect_database(conn.id, conn.db_type, conn.host, conn.port,
+                              conn.database, conn.username, conn.password)
+    if result['success']:
+        return _active_engines.get(conn.id)
+    return None
+
+
+def _friendly_error(exc: Exception) -> str:
+    """Trim SQLAlchemy's stack-trace-flavoured message down to the real cause."""
+    message = str(exc)
+    message = re.split(r'\n\(Background on this error', message)[0]
+    message = message.strip()
+    if message.startswith('(') and ')' in message:
+        # "(pymysql.err.OperationalError) (1045, \"Access denied...\")"
+        message = message.split(')', 1)[1].strip()
+    # Drivers often hand back a repr'd (code, "text") tuple; keep just the text.
+    tuple_match = re.match(r"""^\(?\s*\d+\s*,\s*['"](.*?)['"]\s*\)?$""", message, re.S)
+    if tuple_match:
+        message = tuple_match.group(1)
+    return message.strip() or exc.__class__.__name__
+
+
+def _quote_identifier(engine, name: str) -> str:
+    return engine.dialect.identifier_preparer.quote(name)
+
+
+def extract_schema(connection_id: int, engine=None) -> Dict[str, Any]:
+    engine = engine or get_engine(connection_id)
+    if not engine:
+        return {"error": "No active connection"}
+    try:
+        inspector = inspect(engine)
+        schema = {}
+        names = list(inspector.get_table_names())
+        try:
+            names += list(inspector.get_view_names())
+        except (NotImplementedError, SQLAlchemyError):
+            pass
+        for table_name in names:
+            columns = []
+            for col in inspector.get_columns(table_name):
+                default = col.get("default")
+                columns.append({
+                    "name": col["name"],
+                    "type": str(col["type"]),
+                    "nullable": col.get("nullable", True),
+                    "default": "" if default is None else str(default)
+                })
+            try:
+                pk = inspector.get_pk_constraint(table_name)
+                fks = inspector.get_foreign_keys(table_name)
+                indexes = inspector.get_indexes(table_name)
+            except SQLAlchemyError:
+                pk, fks, indexes = {}, [], []
+            schema[table_name] = {
+                "columns": columns,
+                "primary_keys": pk.get("constrained_columns", []) or [],
+                "foreign_keys": [
+                    {
+                        "columns": fk["constrained_columns"],
+                        "referred_table": fk["referred_table"],
+                        "referred_columns": fk["referred_columns"]
+                    } for fk in fks
+                ],
+                "indexes": [
+                    {"name": idx["name"], "columns": idx["column_names"],
+                     "unique": idx["unique"]}
+                    for idx in indexes
+                ]
+            }
+        return schema
+    except Exception as e:
+        return {"error": _friendly_error(e)}
+
+
+def preview_table(connection_id: int, table_name: str, limit: int = 10,
+                  engine=None) -> Dict[str, Any]:
+    engine = engine or get_engine(connection_id)
+    if not engine:
+        return {"error": "No active connection"}
+    if not _IDENTIFIER_RE.match(table_name or ''):
+        return {"error": "Invalid table name"}
+    try:
+        inspector = inspect(engine)
+        known = set(inspector.get_table_names())
+        try:
+            known |= set(inspector.get_view_names())
+        except (NotImplementedError, SQLAlchemyError):
+            pass
+        # The table name arrives from the URL, so it is only ever interpolated
+        # after matching something the database actually reports.
+        if table_name not in known:
+            return {"error": f"Unknown table: {table_name}"}
+        limit = max(1, min(int(limit), 1000))
+        quoted = _quote_identifier(engine, table_name)
+        with engine.connect() as conn:
+            result = conn.execute(text(f"SELECT * FROM {quoted} LIMIT :limit"),
+                                  {"limit": limit})
+            columns = list(result.keys())
+            rows = [_serialise_row(row) for row in result.fetchall()]
+        return {"columns": columns, "rows": rows}
+    except Exception as e:
+        return {"error": _friendly_error(e)}
+
+
+def _serialise_row(row) -> List[Any]:
+    """Coerce driver types (Decimal, date, bytes, ...) into JSON-safe values."""
+    out = []
+    for value in row:
+        if value is None or isinstance(value, (str, int, float, bool)):
+            out.append(value)
+        elif isinstance(value, (bytes, bytearray)):
+            out.append(value.decode('utf-8', 'replace'))
+        else:
+            out.append(str(value))
+    return out
+
+
+def execute_query(connection_id: int, sql: str, engine=None,
+                  max_rows: int = MAX_RESULT_ROWS) -> Dict[str, Any]:
+    engine = engine or get_engine(connection_id)
+    if not engine:
+        return {"success": False, "error": "No active connection"}
+    start = time.time()
+    try:
+        with engine.connect() as conn:
+            result = conn.execute(text(sql))
+            if result.returns_rows:
+                columns = list(result.keys())
+                raw = result.fetchmany(max_rows + 1)
+                truncated = len(raw) > max_rows
+                rows = [_serialise_row(r) for r in raw[:max_rows]]
+                elapsed = round(time.time() - start, 4)
+                out = {"success": True, "columns": columns, "rows": rows,
+                       "row_count": len(rows), "execution_time": elapsed,
+                       "truncated": truncated}
+                if truncated:
+                    out["message"] = (f"Showing the first {max_rows} rows; "
+                                      f"add a LIMIT to narrow the result.")
+                return out
+            conn.commit()
+            elapsed = round(time.time() - start, 4)
+            return {"success": True, "columns": [], "rows": [],
+                    "row_count": result.rowcount, "execution_time": elapsed,
+                    "truncated": False,
+                    "message": f"{result.rowcount} row(s) affected"}
+    except Exception as e:
+        return {"success": False, "error": _friendly_error(e),
+                "execution_time": round(time.time() - start, 4)}

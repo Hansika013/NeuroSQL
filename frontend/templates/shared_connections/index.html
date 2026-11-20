@@ -1,0 +1,214 @@
+{% extends 'base.html' %}
+{% block title %}Shared connections · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .share-item { padding: 14px 20px; }
+  .share-item .icon-tile { width: 38px; height: 38px; }
+  .share-side { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
+  @media (max-width: 640px) {
+    .share-item { flex-wrap: wrap; }
+    .share-side { width: 100%; justify-content: flex-end; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Collaboration</p>
+        <h1 class="page-title">Shared connections</h1>
+        <p class="page-subtitle">Give teammates access to your databases, and see what's been shared with you.</p>
+      </div>
+      <div class="page-actions">
+        <button type="button" class="btn btn-primary" onclick="openShareModal()">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z"/></svg>
+          Share a connection
+        </button>
+      </div>
+    </div>
+
+    <div class="stack">
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Shared with me</h2>
+            <p class="card-subtitle">Connections other users have given you access to</p>
+          </div>
+        </div>
+        <div id="sharedWithMe" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Shared by me</h2>
+            <p class="card-subtitle">People who can use your connections</p>
+          </div>
+        </div>
+        <div id="sharedByMe" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<!-- Share modal -->
+<div id="shareModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="shareTitle">
+  <form id="shareForm" class="modal" style="max-width:460px;" novalidate>
+    <div class="modal-header">
+      <div>
+        <h2 class="modal-title" id="shareTitle">Share a connection</h2>
+        <p class="modal-desc">The other user can query it without seeing your password.</p>
+      </div>
+      <button type="button" class="btn-icon" aria-label="Close" onclick="closeShareModal()">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body stack">
+      <div class="field" id="connField">
+        <label class="label" for="shareConnId">Connection</label>
+        <select id="shareConnId" class="select"><option value="">Select a connection…</option></select>
+      </div>
+      <div id="noConnHint" class="alert alert-info" hidden>
+        <div>You don't have any connections to share yet. <a href="/connections">Add a connection</a> first.</div>
+      </div>
+      <div class="field">
+        <label class="label" for="shareUsername">Username</label>
+        <input type="text" id="shareUsername" placeholder="e.g. johndoe" class="input" autocomplete="off" />
+        <p class="hint">The NeuroSQL username of the person you're sharing with.</p>
+      </div>
+      <div class="field">
+        <label class="label" for="sharePermission">Permission</label>
+        <select id="sharePermission" class="select">
+          <option value="read">Read only</option>
+          <option value="write">Read &amp; write</option>
+        </select>
+      </div>
+      <div id="shareError" class="alert alert-error" hidden></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" onclick="closeShareModal()">Cancel</button>
+      <button type="submit" class="btn btn-primary" id="shareBtn">Share</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+const DB_LABEL = { mysql: 'MySQL', postgresql: 'PostgreSQL', sqlite: 'SQLite' };
+const DB_ICON = '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>';
+let myConnections = [];
+let sharing = false;
+
+document.addEventListener('DOMContentLoaded', () => { loadAll(); loadMyConnections(); });
+
+function permBadge(p) {
+  return p === 'write'
+    ? '<span class="badge badge-warning">Read &amp; write</span>'
+    : '<span class="badge badge-neutral">Read only</span>';
+}
+function location_(c) {
+  if (!c) return '';
+  if (c.db_type === 'sqlite') return 'SQLite file';
+  if (!c.host) return DB_LABEL[c.db_type] || c.db_type || '';
+  return `${c.host}${c.port ? ':' + c.port : ''}`;
+}
+function emptyState(title, desc) {
+  return `<div class="empty-state"><p class="title">${title}</p><p class="desc">${desc}</p></div>`;
+}
+
+async function loadAll() {
+  const [r1, r2] = await Promise.all([apiJson('/api/shared-connections'), apiJson('/api/shared-connections/mine')]);
+  const withMe = r1.ok && Array.isArray(r1.data) ? r1.data : [];
+  const byMe = r2.ok && Array.isArray(r2.data) ? r2.data : [];
+
+  document.getElementById('sharedWithMe').innerHTML = withMe.length ? withMe.map(sc => `
+    <div class="list-item share-item">
+      <span class="icon-tile tone-accent"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24">${DB_ICON}</svg></span>
+      <div class="grow">
+        <div class="list-title truncate">${esc(sc.connection ? sc.connection.name : 'Unavailable connection')}</div>
+        <div class="list-meta">From <span class="strong">${esc(sc.owner ? sc.owner.username : 'unknown')}</span>${sc.connection ? ` · <span class="mono">${esc(location_(sc.connection))}</span>` : ''}</div>
+      </div>
+      <div class="share-side">${permBadge(sc.permission)}</div>
+    </div>`).join('')
+    : emptyState('Nothing shared with you yet', 'When someone shares a connection with your username, it appears here.');
+
+  document.getElementById('sharedByMe').innerHTML = byMe.length ? byMe.map(sc => `
+    <div class="list-item share-item">
+      <span class="icon-tile tone-neutral"><svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24">${DB_ICON}</svg></span>
+      <div class="grow">
+        <div class="list-title truncate">${esc(sc.connection ? sc.connection.name : 'Deleted connection')}</div>
+        <div class="list-meta">Shared with <span class="strong">${esc(sc.shared_with ? sc.shared_with.username : 'unknown')}</span></div>
+      </div>
+      <div class="share-side">
+        ${permBadge(sc.permission)}
+        <button type="button" class="btn btn-danger-soft btn-sm" onclick="revoke(${Number(sc.id)})">Revoke</button>
+      </div>
+    </div>`).join('')
+    : emptyState("You haven't shared anything", 'Use "Share a connection" to give a teammate access.');
+  window._byMe = byMe;
+}
+
+async function loadMyConnections() {
+  const { ok, data } = await apiJson('/api/connections');
+  myConnections = ok && Array.isArray(data) ? data : [];
+  const sel = document.getElementById('shareConnId');
+  sel.innerHTML = '<option value="">Select a connection…</option>' + myConnections.map(c =>
+    `<option value="${Number(c.id)}">${esc(connLabel(c))}</option>`).join('');
+}
+
+function openShareModal() {
+  const none = !myConnections.length;
+  document.getElementById('connField').hidden = none;
+  document.getElementById('noConnHint').hidden = !none;
+  document.getElementById('shareBtn').disabled = none;
+  document.getElementById('shareError').hidden = true;
+  document.getElementById('shareForm').reset();
+  showModal('shareModal');
+}
+function closeShareModal() { if (!sharing) hideModal('shareModal'); }
+
+document.getElementById('shareForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (sharing) return;
+  const errDiv = document.getElementById('shareError');
+  errDiv.hidden = true;
+  const connection_id = document.getElementById('shareConnId').value;
+  const username = document.getElementById('shareUsername').value.trim();
+  if (!connection_id) { errDiv.textContent = 'Choose a connection to share.'; errDiv.hidden = false; return; }
+  if (!username) { errDiv.textContent = 'Enter a username to share with.'; errDiv.hidden = false; return; }
+  const btn = document.getElementById('shareBtn');
+  sharing = true; setButtonLoading(btn, true, 'Sharing…');
+  try {
+    const { data } = await apiJson('/api/shared-connections', { method: 'POST', body: JSON.stringify({
+      connection_id, username, permission: document.getElementById('sharePermission').value
+    }) });
+    if (data.success) {
+      sharing = false; setButtonLoading(btn, false);
+      hideModal('shareModal');
+      showToast(`Shared with ${username}`, 'success');
+      loadAll();
+      return;
+    }
+    errDiv.textContent = data.message || 'Could not share the connection.';
+    errDiv.hidden = false;
+  } catch (e) { errDiv.textContent = 'Could not reach the server.'; errDiv.hidden = false; }
+  sharing = false; setButtonLoading(btn, false);
+});
+
+async function revoke(id) {
+  const sc = (window._byMe || []).find(s => s.id === id);
+  const who = sc && sc.shared_with ? sc.shared_with.username : 'this user';
+  const ok = await confirmAction({
+    title: 'Revoke access?',
+    message: `${who} will no longer be able to use ${sc && sc.connection ? '"' + sc.connection.name + '"' : 'this connection'}.`,
+    confirmText: 'Revoke'
+  });
+  if (!ok) return;
+  const { data } = await apiJson(`/api/shared-connections/${id}`, { method: 'DELETE' });
+  if (data.success) { showToast('Access revoked', 'info'); loadAll(); }
+  else reportError(data, 'Could not revoke access');
+}
+</script>
+{% endblock %}

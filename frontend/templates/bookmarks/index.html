@@ -1,0 +1,106 @@
+{% extends 'base.html' %}
+{% block title %}Bookmarks · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .bm-row { align-items: flex-start; }
+  .bm-row .dot { margin-top: 7px; }
+  .bm-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 6px; font-size: 12.5px; font-style: italic; color: var(--text-2); }
+  .bm-note svg { margin-top: 2px; color: var(--text-3); }
+  .bm-side { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  @media (max-width: 640px) {
+    .bm-row { flex-wrap: wrap; }
+    .bm-side { width: 100%; justify-content: flex-end; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Saved</p>
+        <div class="row">
+          <h1 class="page-title">Bookmarks</h1>
+          <span id="bmCount" class="badge badge-neutral" hidden></span>
+        </div>
+        <p class="page-subtitle">Queries you starred in History.</p>
+      </div>
+      <div class="page-actions">
+        <a href="/history" class="btn btn-secondary">Go to history</a>
+      </div>
+    </div>
+
+    <section class="card">
+      <div id="bmList" class="list"><div class="loading-row"><span class="spinner"></span>Loading…</div></div>
+    </section>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+let items = new Map();
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('bmList').addEventListener('click', onListClick);
+  load();
+});
+
+async function load() {
+  const { ok, data } = await apiJson('/api/bookmarks');
+  const el = document.getElementById('bmList');
+  const count = document.getElementById('bmCount');
+  if (!ok || !Array.isArray(data)) { reportError(data, 'Could not load bookmarks'); el.innerHTML = ''; return; }
+  items = new Map(data.map(b => [b.id, b]));
+  count.hidden = !data.length;
+  count.textContent = `${data.length}`;
+
+  if (!data.length) {
+    el.innerHTML = `<div class="empty-state">
+      <span class="icon-tile tone-warning"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11.05 2.93c.3-.92 1.6-.92 1.9 0l1.52 4.67a1 1 0 00.95.69h4.91c.97 0 1.37 1.24.59 1.81l-3.98 2.89a1 1 0 00-.36 1.12l1.52 4.67c.3.92-.75 1.69-1.54 1.12l-3.98-2.89a1 1 0 00-1.17 0l-3.98 2.89c-.78.57-1.84-.2-1.54-1.12l1.52-4.67a1 1 0 00-.36-1.12L2.03 10.1c-.78-.57-.38-1.81.59-1.81h4.91a1 1 0 00.95-.69l1.52-4.67z"/></svg></span>
+      <p class="title">No bookmarks yet</p><p class="desc">Star a query in History to keep it here.</p>
+      <a href="/history" class="btn btn-primary btn-sm">Open history</a></div>`;
+    return;
+  }
+
+  el.innerHTML = data.map(b => {
+    const q = b.query;
+    const status = q ? q.status : null;
+    return `
+    <div class="list-item bm-row" data-id="${b.id}">
+      <span class="dot ${status === 'success' ? 'dot-success' : 'dot-error'}"></span>
+      <div class="grow">
+        <div class="list-title">${q ? esc(q.natural_language) : '<span class="muted">This query was deleted from your history</span>'}</div>
+        ${q && q.optimized_sql ? `<div class="code-inline truncate" style="margin-top:2px;">${esc(q.optimized_sql)}</div>` : ''}
+        ${b.note ? `<div class="bm-note"><svg width="13" height="13" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 8h10M7 12h6m-9 8l3-3h11a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v14z"/></svg>${esc(b.note)}</div>` : ''}
+        <div class="list-meta" title="${esc(fullDate(b.created_at))}">Bookmarked ${esc(timeAgo(b.created_at))}${q && q.row_count != null ? ` · ${q.row_count} rows` : ''}</div>
+      </div>
+      <div class="bm-side">
+        ${status ? `<span class="badge ${status === 'success' ? 'badge-success' : 'badge-error'}">${status === 'success' ? 'Success' : 'Failed'}</span>` : ''}
+        ${q ? `<button type="button" class="btn btn-secondary btn-sm" data-action="run">Run again</button>` : ''}
+        <button type="button" class="btn-icon danger" data-action="remove" data-tooltip="Remove bookmark" aria-label="Remove bookmark">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.87 12.14A2 2 0 0116.14 21H7.86a2 2 0 01-1.99-1.86L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+}
+
+async function onListClick(e) {
+  const btn = e.target.closest('[data-action]');
+  if (!btn) return;
+  const b = items.get(Number(btn.closest('[data-id]').dataset.id));
+  if (!b) return;
+  if (btn.dataset.action === 'run' && b.query) {
+    sessionStorage.setItem('prefill_question', b.query.natural_language || '');
+    location.href = '/query';
+  } else if (btn.dataset.action === 'remove') {
+    btn.disabled = true;
+    const { ok, data } = await apiJson(`/api/bookmarks/${b.id}`, { method: 'DELETE' });
+    if (!ok || (data && data.success === false)) { btn.disabled = false; reportError(data, 'Could not remove bookmark'); return; }
+    showToast('Bookmark removed', 'info');
+    load();
+  }
+}
+</script>
+{% endblock %}

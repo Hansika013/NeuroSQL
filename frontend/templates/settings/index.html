@@ -1,0 +1,234 @@
+{% extends 'base.html' %}
+{% block title %}Settings · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .settings-row { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .settings-row .select { width: 240px; }
+  .settings-row-text .title { font-size: 14px; font-weight: 500; color: var(--text); }
+  .settings-row-text .desc { font-size: 12.5px; color: var(--text-3); margin-top: 2px; }
+  .theme-option { flex-direction: row; align-items: center; gap: 12px; }
+  .theme-option svg { color: var(--text-3); }
+  .theme-option.selected svg { color: var(--accent-text); }
+  .save-bar {
+    position: sticky; bottom: 16px; z-index: 5; margin-top: 16px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    padding: 12px 16px; background: var(--surface); border: 1px solid var(--border);
+    border-radius: var(--radius-lg); box-shadow: var(--shadow-md);
+  }
+  @media (max-width: 640px) {
+    .settings-row { flex-direction: column; align-items: stretch; gap: 8px; }
+    .settings-row .select { width: 100%; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner narrow">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Preferences</p>
+        <h1 class="page-title">Settings</h1>
+        <p class="page-subtitle">Defaults for query generation, results and appearance.</p>
+      </div>
+    </div>
+
+    <div id="settingsLoading" class="card"><div class="loading-row"><span class="spinner"></span>Loading settings…</div></div>
+
+    <div id="settingsForm" class="stack" hidden>
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">AI model</h2>
+            <p class="card-subtitle">How natural-language questions are turned into SQL</p>
+          </div>
+        </div>
+        <div class="card-body stack">
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="title" for="default_model">Default model</label>
+              <p class="desc">Used unless you pick a different one on the Query page.</p>
+            </div>
+            <select id="default_model" class="select"></select>
+          </div>
+          <label class="checkbox">
+            <input type="checkbox" id="auto_optimize" />
+            <span><span class="title">Auto-optimize SQL</span><br><span class="desc">Run an optimization pass after the query is generated.</span></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Results</h2>
+            <p class="card-subtitle">How query results are displayed</p>
+          </div>
+        </div>
+        <div class="card-body stack">
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="title" for="default_chart_type">Default chart type</label>
+              <p class="desc">The first chart shown for a result set.</p>
+            </div>
+            <select id="default_chart_type" class="select">
+              <option value="bar">Bar</option>
+              <option value="line">Line</option>
+              <option value="pie">Pie</option>
+              <option value="doughnut">Doughnut</option>
+            </select>
+          </div>
+          <div class="settings-row">
+            <div class="settings-row-text">
+              <label class="title" for="rows_per_page">Rows per page</label>
+              <p class="desc">Rows shown per page in the results table.</p>
+            </div>
+            <select id="rows_per_page" class="select">
+              <option value="10">10</option>
+              <option value="20">20</option>
+              <option value="50">50</option>
+              <option value="100">100</option>
+            </select>
+          </div>
+          <label class="checkbox">
+            <input type="checkbox" id="show_sql_by_default" />
+            <span><span class="title">Show SQL by default</span><br><span class="desc">Expand the generated SQL panel after every query.</span></span>
+          </label>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="card-header">
+          <div>
+            <h2 class="card-title">Appearance</h2>
+            <p class="card-subtitle">Theme is previewed immediately</p>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="option-grid" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+            <button type="button" id="lightBtn" class="option theme-option" onclick="selectTheme('light')">
+              <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.36 6.36l-.71-.71M6.34 6.34l-.71-.71m12.73 0l-.71.71M6.34 17.66l-.71.71M16 12a4 4 0 11-8 0 4 4 0 018 0z"/></svg>
+              <span><span class="option-title">Light</span><br><span class="option-desc">Bright surfaces</span></span>
+            </button>
+            <button type="button" id="darkBtn" class="option theme-option" onclick="selectTheme('dark')">
+              <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M20.35 15.35A9 9 0 018.65 3.65 9 9 0 1020.35 15.35z"/></svg>
+              <span><span class="option-title">Dark</span><br><span class="option-desc">Easier on the eyes at night</span></span>
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <div class="save-bar">
+        <span class="small muted" id="saveStatus">All changes saved</span>
+        <div class="row">
+          <button type="button" class="btn btn-ghost" id="resetBtn" onclick="resetChanges()" disabled>Discard</button>
+          <button type="button" class="btn btn-primary" id="saveBtn" onclick="saveSettings()" disabled>Save changes</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+const FIELDS = ['default_model', 'default_chart_type', 'rows_per_page', 'show_sql_by_default', 'auto_optimize'];
+let saved = null;          // last state known to be on the server
+let chosenTheme = currentTheme();
+
+document.addEventListener('DOMContentLoaded', loadSettings);
+
+async function loadSettings() {
+  const [settingsRes, modelsRes] = await Promise.all([apiJson('/api/settings'), apiJson('/api/models')]);
+  if (!settingsRes.ok) {
+    document.getElementById('settingsLoading').innerHTML = `<div class="empty-state"><p class="title">Couldn't load settings</p><p class="desc">${esc(settingsRes.data.message || 'Please try again.')}</p><button class="btn btn-secondary btn-sm" onclick="location.reload()">Retry</button></div>`;
+    return;
+  }
+  const s = settingsRes.data;
+  const models = modelsRes.ok && modelsRes.data && typeof modelsRes.data === 'object' ? modelsRes.data : {};
+  const names = Object.keys(models);
+  if (s.default_model && !names.includes(s.default_model)) names.unshift(s.default_model);
+  document.getElementById('default_model').innerHTML = names.map(k =>
+    `<option value="${esc(k)}" title="${esc(models[k] || '')}">${esc(k)}</option>`).join('');
+
+  saved = {
+    default_model: s.default_model || names[0] || '',
+    default_chart_type: s.default_chart_type || 'bar',
+    rows_per_page: String(s.rows_per_page || 20),
+    show_sql_by_default: !!s.show_sql_by_default,
+    auto_optimize: !!s.auto_optimize,
+    // Start from the theme on screen; opening Settings shouldn't flip it.
+    theme: currentTheme()
+  };
+  fillForm(saved);
+
+  document.getElementById('settingsLoading').hidden = true;
+  document.getElementById('settingsForm').hidden = false;
+  FIELDS.forEach(f => document.getElementById(f).addEventListener('change', updateDirty));
+}
+
+function fillForm(state) {
+  document.getElementById('default_model').value = state.default_model;
+  document.getElementById('default_chart_type').value = state.default_chart_type;
+  document.getElementById('rows_per_page').value = state.rows_per_page;
+  document.getElementById('show_sql_by_default').checked = state.show_sql_by_default;
+  document.getElementById('auto_optimize').checked = state.auto_optimize;
+  selectTheme(state.theme);
+}
+
+function readForm() {
+  return {
+    default_model: document.getElementById('default_model').value,
+    default_chart_type: document.getElementById('default_chart_type').value,
+    rows_per_page: document.getElementById('rows_per_page').value,
+    show_sql_by_default: document.getElementById('show_sql_by_default').checked,
+    auto_optimize: document.getElementById('auto_optimize').checked,
+    theme: chosenTheme
+  };
+}
+
+function isDirty() {
+  if (!saved) return false;
+  const now = readForm();
+  return Object.keys(saved).some(k => saved[k] !== now[k]);
+}
+function updateDirty() {
+  const dirty = isDirty();
+  document.getElementById('saveBtn').disabled = !dirty;
+  document.getElementById('resetBtn').disabled = !dirty;
+  document.getElementById('saveStatus').textContent = dirty ? 'You have unsaved changes' : 'All changes saved';
+}
+
+function selectTheme(t) {
+  chosenTheme = t === 'dark' ? 'dark' : 'light';
+  document.getElementById('lightBtn').classList.toggle('selected', chosenTheme === 'light');
+  document.getElementById('darkBtn').classList.toggle('selected', chosenTheme === 'dark');
+  if (currentTheme() !== chosenTheme) applyTheme(chosenTheme);   // live preview
+  updateDirty();
+}
+// Keep the tiles in sync if the sidebar toggle is used on this page.
+window.addEventListener('themechange', e => {
+  if (e.detail !== chosenTheme) { chosenTheme = e.detail; selectTheme(chosenTheme); }
+});
+
+function resetChanges() { if (saved) fillForm(saved); }
+
+async function saveSettings() {
+  const state = readForm();
+  const btn = document.getElementById('saveBtn');
+  setButtonLoading(btn, true, 'Saving…');
+  const { ok, data } = await apiJson('/api/settings', { method: 'PUT', body: JSON.stringify({
+    ...state, rows_per_page: parseInt(state.rows_per_page, 10)
+  }) });
+  setButtonLoading(btn, false);
+  if (ok && data.success) {
+    saved = state;
+    showToast('Settings saved', 'success');
+  } else {
+    reportError(data, 'Could not save settings');
+  }
+  updateDirty();
+}
+
+window.addEventListener('beforeunload', e => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+</script>
+{% endblock %}

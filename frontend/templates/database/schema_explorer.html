@@ -1,0 +1,419 @@
+{% extends 'base.html' %}
+{% block title %}Schema Explorer · NeuroSQL{% endblock %}
+{% block head %}
+<script type="importmap">
+  { "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.min.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/"
+  } }
+</script>
+<style>
+  /* View toggle */
+  .segmented { display: inline-flex; padding: 3px; border-radius: 10px; background: var(--surface-3); border: 1px solid var(--border); }
+  .segmented button { height: 30px; padding: 0 12px; border-radius: 7px; font-size: 13px; font-weight: 600; color: var(--text-2); display: inline-flex; align-items: center; gap: 6px; }
+  .segmented button.on { background: var(--surface); color: var(--text); box-shadow: var(--shadow-sm); }
+
+  /* 3D graph */
+  .graph-card { overflow: hidden; }
+  .graph-stage { position: relative; height: 480px; background:
+      radial-gradient(ellipse at 50% 30%, color-mix(in srgb, var(--accent) 7%, transparent), transparent 70%), var(--surface-2); }
+  @media (max-width: 640px) { .graph-stage { height: 380px; } }
+  .g3-canvas { position: absolute; inset: 0; width: 100% !important; height: 100% !important; display: block; cursor: grab; touch-action: none; }
+  .g3-canvas:active { cursor: grabbing; }
+  .g3-labels { position: absolute; inset: 0; pointer-events: none; }
+  .g3-label {
+    pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 1px;
+    padding: 3px 7px; border-radius: 7px; background: var(--surface); border: 1px solid var(--border-strong);
+    box-shadow: var(--shadow-sm); font-size: 11px; line-height: 1.2; white-space: nowrap; transition: opacity .2s, border-color .2s;
+  }
+  .g3-label .n { font-family: 'JetBrains Mono', monospace; font-weight: 600; color: var(--text); }
+  .g3-label .c { font-size: 10px; color: var(--text-3); }
+  .g3-label:hover { border-color: var(--accent); }
+  .g3-label.selected { border-color: var(--accent); background: var(--accent); }
+  .g3-label.selected .n, .g3-label.selected .c { color: #fff; }
+  .g3-label.dim { opacity: .35; }
+  .g3-fallback { position: absolute; inset: 0; display: grid; place-items: center; color: var(--text-3); font-size: 13px; padding: 24px; text-align: center; }
+  .graph-legend { display: flex; gap: 16px; flex-wrap: wrap; font-size: 12px; color: var(--text-3); }
+  .graph-legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .graph-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; background: var(--accent); }
+  .graph-legend i.pulse { width: 8px; height: 8px; border-radius: 50%; background: #0d9488; }
+  .graph-legend i.block { width: 10px; height: 10px; border-radius: 3px; background: var(--surface); border: 1px solid var(--border-strong); border-top: 3px solid var(--accent); }
+
+  .schema-layout { display: grid; grid-template-columns: 260px minmax(0, 1fr); gap: 16px; align-items: start; }
+  .tables-card { position: sticky; top: 24px; }
+  .tables-list { max-height: 62vh; overflow-y: auto; padding: 6px; display: flex; flex-direction: column; gap: 2px; }
+  .table-btn {
+    display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border-radius: 8px;
+    font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12.5px; color: var(--text-2); text-align: left;
+    border: 1px solid transparent; transition: background-color .12s, color .12s;
+  }
+  .table-btn:hover { background: var(--surface-3); color: var(--text); }
+  .table-btn.selected { background: var(--accent-soft); border-color: var(--accent-soft-border); color: var(--accent-text); }
+  .table-btn .count { margin-left: auto; font-family: 'Inter', sans-serif; font-size: 11px; color: var(--text-3); }
+  .table-btn svg { color: var(--text-3); }
+  .table-btn.selected svg { color: var(--accent-text); }
+  .fk-row { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2); font-family: 'JetBrains Mono', Consolas, monospace; font-size: 12.5px; }
+  .fk-row svg { color: var(--text-3); }
+  .detail-title { font-family: 'JetBrains Mono', Consolas, monospace; font-size: 16px; font-weight: 600; color: var(--text); word-break: break-all; }
+  @media (max-width: 900px) {
+    .schema-layout { grid-template-columns: minmax(0, 1fr); }
+    .tables-card { position: static; }
+    .tables-list { max-height: 260px; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Database</p>
+        <h1 class="page-title">Schema Explorer</h1>
+        <p class="page-subtitle">Browse tables, columns and relationships, and preview data.</p>
+      </div>
+      <div class="page-actions">
+        <div class="segmented" role="group" aria-label="View">
+          <button type="button" data-view="list" class="on">
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16"/></svg>List
+          </button>
+          <button type="button" data-view="3d">
+            <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 16V8a2 2 0 00-1-1.73l-7-4a2 2 0 00-2 0l-7 4A2 2 0 003 8v8a2 2 0 001 1.73l7 4a2 2 0 002 0l7-4A2 2 0 0021 16zM3.3 7L12 12l8.7-5M12 22V12"/></svg>3D graph
+          </button>
+        </div>
+        <select id="connSelect" class="select auto" aria-label="Connection"><option value="">Select connection…</option></select>
+        <button type="button" id="refreshBtn" class="btn btn-secondary" aria-label="Refresh schema">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 4v5h.58m15.36 2A8 8 0 004.58 9m0 0H9m11 11v-5h-.58m0 0a8 8 0 01-15.36-2m15.36 2H15"/></svg>
+          <span class="hide-sm">Refresh</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="schema-layout">
+
+      <!-- Tables -->
+      <section class="card tables-card">
+        <div class="card-header" style="padding:14px 16px;">
+          <h2 class="card-title">Tables</h2>
+          <span id="tableCount" class="badge badge-neutral">0</span>
+        </div>
+        <div style="padding:12px 12px 0;">
+          <div class="search">
+            <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+            <input type="search" id="tableSearch" class="input input-sm" placeholder="Filter tables…" aria-label="Filter tables" />
+          </div>
+        </div>
+        <div id="tablesList" class="tables-list">
+          <p class="small muted" style="padding:12px 8px;">Choose a connection to load its tables.</p>
+        </div>
+      </section>
+
+      <!-- Detail -->
+      <div class="stack">
+        <section id="graphCard" class="card graph-card" hidden>
+          <div class="card-header" style="flex-wrap:wrap;">
+            <div>
+              <h2 class="card-title">Schema graph</h2>
+              <p class="card-subtitle">Drag to orbit, scroll to zoom, click a table to inspect it.</p>
+            </div>
+            <div class="row">
+              <div class="graph-legend hide-sm"><span><i class="block"></i>Table (height = columns)</span><span><i></i>Foreign key</span><span><i class="pulse"></i>Reference flow</span></div>
+              <button type="button" id="graphReset" class="btn btn-ghost btn-sm">Reset view</button>
+            </div>
+          </div>
+          <div id="graphStage" class="graph-stage"></div>
+        </section>
+
+        <section id="emptyState" class="card">
+          <div class="empty-state">
+            <span class="icon-tile tone-accent"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg></span>
+            <p class="title">Select a table</p>
+            <p class="desc">Pick a table on the left to see its columns, keys and a preview of its data.</p>
+          </div>
+        </section>
+
+        <div id="schemaError" class="alert alert-error" hidden>
+          <svg width="18" height="18" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+          <div class="grow"><p class="alert-title">Could not load the schema</p><p id="schemaErrorText"></p></div>
+        </div>
+
+        <section id="tableDetail" class="card" hidden>
+          <div class="card-header" style="flex-wrap:wrap;">
+            <div class="row" style="min-width:0;">
+              <span class="icon-tile tone-accent"><svg width="17" height="17" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg></span>
+              <div class="grow">
+                <h2 id="selectedTableName" class="detail-title"></h2>
+                <p id="selectedTableMeta" class="card-subtitle"></p>
+              </div>
+            </div>
+            <div class="row">
+              <button type="button" id="queryTableBtn" class="btn btn-secondary btn-sm">
+                <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 9l3 3-3 3m5 0h3"/></svg>
+                Query this table
+              </button>
+              <button type="button" id="previewBtn" class="btn btn-primary btn-sm">
+                <svg width="15" height="15" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M2.46 12C3.73 7.94 7.52 5 12 5s8.27 2.94 9.54 7c-1.27 4.06-5.06 7-9.54 7s-8.27-2.94-9.54-7z"/></svg>
+                Preview data
+              </button>
+            </div>
+          </div>
+          <div class="card-body stack">
+            <div class="table-wrap">
+              <table class="data-table">
+                <thead><tr><th>Column</th><th>Type</th><th>Nullable</th><th>Key</th></tr></thead>
+                <tbody id="columnsTable"></tbody>
+              </table>
+            </div>
+            <div id="fkSection" hidden>
+              <p class="section-title">Foreign keys</p>
+              <div id="fkList" class="stack-sm"></div>
+            </div>
+          </div>
+        </section>
+
+        <section id="previewSection" class="card" hidden>
+          <div class="card-header">
+            <h3 class="card-title">Data preview</h3>
+            <span class="badge badge-neutral">First 10 rows</span>
+          </div>
+          <div class="card-body">
+            <div class="table-wrap" id="previewWrap">
+              <table class="data-table">
+                <thead id="previewHead"></thead>
+                <tbody id="previewBody"></tbody>
+              </table>
+            </div>
+            <div id="previewEmpty" class="empty-state" hidden><p class="title">This table is empty</p></div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}
+<script>
+let schemaData = {}, allTables = [], activeConnId = null, selectedTable = null;
+let view = 'list', graph = null, graphLoading = null;
+
+/* ── 3D graph view ──
+   three.js is only downloaded the first time the 3D view is opened. */
+function initialView() {
+  const p = new URLSearchParams(location.search).get('view');
+  if (p === '3d' || p === 'list') return p;
+  try { return localStorage.getItem('schemaView') === '3d' ? '3d' : 'list'; } catch (e) { return 'list'; }
+}
+async function setView(next) {
+  view = next;
+  try { localStorage.setItem('schemaView', view); } catch (e) {}
+  document.querySelectorAll('.segmented [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  const card = document.getElementById('graphCard');
+  card.hidden = view !== '3d';
+  if (view === '3d') {
+    document.getElementById('emptyState').hidden = true;
+    await ensureGraph();
+  } else {
+    if (graph) { graph.dispose(); graph = null; window.schemaGraph = null; }
+    if (!selectedTable && allTables.length) document.getElementById('emptyState').hidden = false;
+  }
+}
+async function ensureGraph() {
+  if (graph) { graph.update(schemaData); if (selectedTable) graph.select(selectedTable); return graph; }
+  if (graphLoading) return graphLoading;
+  const stage = document.getElementById('graphStage');
+  stage.innerHTML = '<div class="loading-row" style="height:100%;"><span class="spinner"></span>Building 3D graph…</div>';
+  graphLoading = import('/static/js/schema3d.js').then(({ mountSchemaGraph }) => {
+    stage.innerHTML = '';
+    if (view !== '3d') return null;
+    graph = mountSchemaGraph(stage, schemaData, { onSelect: name => selectTable(name, { fromGraph: true }) });
+    window.schemaGraph = graph;
+    if (selectedTable) graph.select(selectedTable);
+    return graph;
+  }).catch(() => {
+    stage.innerHTML = '<div class="g3-fallback">The 3D view could not be loaded. Check your internet connection and try again.</div>';
+    return null;
+  }).finally(() => { graphLoading = null; });
+  return graphLoading;
+}
+
+const TABLE_ICON = '<svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 10h18M3 14h18M10 4v16M5 4h14a2 2 0 012 2v12a2 2 0 01-2 2H5a2 2 0 01-2-2V6a2 2 0 012-2z"/></svg>';
+
+document.addEventListener('DOMContentLoaded', () => {
+  document.getElementById('connSelect').addEventListener('change', loadSchema);
+  document.getElementById('refreshBtn').addEventListener('click', loadSchema);
+  document.getElementById('tableSearch').addEventListener('input', filterTables);
+  document.getElementById('tablesList').addEventListener('click', e => {
+    const b = e.target.closest('[data-table]');
+    if (b) selectTable(b.dataset.table);
+  });
+  document.getElementById('previewBtn').addEventListener('click', () => { if (selectedTable) previewTable(selectedTable); });
+  document.getElementById('queryTableBtn').addEventListener('click', () => {
+    if (!selectedTable) return;
+    sessionStorage.setItem('prefill_question', `Show 10 rows from ${selectedTable}`);
+    location.href = '/query';
+  });
+  document.querySelectorAll('.segmented [data-view]').forEach(b => b.addEventListener('click', () => setView(b.dataset.view)));
+  document.getElementById('graphReset').addEventListener('click', () => {
+    if (graph) graph.resetView();
+    resetDetail();
+    renderTablesList(allTables);
+  });
+  view = initialView();
+  document.querySelectorAll('.segmented [data-view]').forEach(b => b.classList.toggle('on', b.dataset.view === view));
+  document.getElementById('graphCard').hidden = view !== '3d';
+  loadConnections();
+});
+
+async function loadConnections() {
+  const { ok, data } = await apiJson('/api/connections');
+  const sel = document.getElementById('connSelect');
+  if (!ok || !Array.isArray(data) || !data.length) {
+    document.getElementById('tablesList').innerHTML =
+      '<p class="small muted" style="padding:12px 8px;">No connections yet. <a href="/connections">Add one</a>.</p>';
+    return;
+  }
+  data.forEach(c => {
+    const o = document.createElement('option');
+    o.value = c.id;
+    o.textContent = connLabel(c);
+    if (c.is_active) o.selected = true;
+    sel.appendChild(o);
+  });
+  const param = new URLSearchParams(window.location.search).get('conn');
+  if (param && data.some(c => String(c.id) === param)) sel.value = param;
+  if (sel.value) loadSchema();
+}
+
+function resetDetail() {
+  selectedTable = null;
+  document.getElementById('tableDetail').hidden = true;
+  document.getElementById('previewSection').hidden = true;
+  document.getElementById('emptyState').hidden = view === '3d';
+}
+
+async function loadSchema() {
+  const connId = document.getElementById('connSelect').value;
+  if (!connId) return;
+  activeConnId = connId;
+  resetDetail();
+  document.getElementById('schemaError').hidden = true;
+  document.getElementById('tableSearch').value = '';
+  document.getElementById('tableCount').textContent = '…';
+  document.getElementById('tablesList').innerHTML = '<div class="loading-row"><span class="spinner"></span>Loading tables…</div>';
+
+  const { ok, data } = await apiJson(`/api/schema/${connId}`);
+  if (!ok || data.error || data.success === false) {
+    schemaData = {}; allTables = [];
+    document.getElementById('tableCount').textContent = '0';
+    document.getElementById('tablesList').innerHTML = '<p class="small muted" style="padding:12px 8px;">No tables loaded.</p>';
+    document.getElementById('schemaErrorText').textContent = data.error || data.message || 'Unknown error';
+    document.getElementById('schemaError').hidden = false;
+    document.getElementById('emptyState').hidden = true;
+    return;
+  }
+  schemaData = data;
+  allTables = Object.keys(schemaData).sort((a, b) => a.localeCompare(b));
+  document.getElementById('tableCount').textContent = allTables.length;
+  renderTablesList(allTables);
+  if (view === '3d') ensureGraph();
+}
+
+function renderTablesList(tables) {
+  const el = document.getElementById('tablesList');
+  if (!allTables.length) {
+    el.innerHTML = '<div class="empty-state" style="padding:24px 12px;"><p class="title">No tables</p><p class="desc">This database has no tables yet.</p></div>';
+    return;
+  }
+  if (!tables.length) {
+    el.innerHTML = '<p class="small muted" style="padding:12px 8px;">No tables match your filter.</p>';
+    return;
+  }
+  el.innerHTML = tables.map(t => `
+    <button type="button" class="table-btn${t === selectedTable ? ' selected' : ''}" data-table="${esc(t)}" title="${esc(t)}">
+      ${TABLE_ICON}<span class="truncate">${esc(t)}</span>
+      <span class="count">${schemaData[t]?.columns?.length || 0}</span>
+    </button>`).join('');
+}
+
+function filterTables() {
+  const q = document.getElementById('tableSearch').value.trim().toLowerCase();
+  renderTablesList(allTables.filter(t => t.toLowerCase().includes(q)));
+}
+
+function selectTable(name, { fromGraph = false } = {}) {
+  const info = schemaData[name];
+  if (!info) return;
+  selectedTable = name;
+  if (graph && !fromGraph) graph.select(name);
+  const pks = info.primary_keys || [];
+  const fks = info.foreign_keys || [];
+
+  document.getElementById('emptyState').hidden = true;
+  document.getElementById('previewSection').hidden = true;
+  const detail = document.getElementById('tableDetail');
+  detail.hidden = false;
+  motionAnimate(detail, { opacity: [0, 1], y: [6, 0] }, { duration: 0.25 });
+
+  document.getElementById('selectedTableName').textContent = name;
+  const cols = info.columns || [];
+  document.getElementById('selectedTableMeta').textContent =
+    `${cols.length} column${cols.length === 1 ? '' : 's'} · ${fks.length} foreign key${fks.length === 1 ? '' : 's'}`;
+
+  const fkCols = new Set(fks.flatMap(fk => fk.columns || []));
+  document.getElementById('columnsTable').innerHTML = cols.map(c => `
+    <tr>
+      <td class="mono strong">${esc(c.name)}</td>
+      <td><span class="badge badge-neutral mono">${esc(c.type)}</span></td>
+      <td>${c.nullable ? '<span class="muted">Yes</span>' : '<span class="strong">No</span>'}</td>
+      <td><div class="row" style="gap:6px;">
+        ${pks.includes(c.name) ? '<span class="badge badge-warning">PK</span>' : ''}
+        ${fkCols.has(c.name) ? '<span class="badge badge-info">FK</span>' : ''}
+      </div></td>
+    </tr>`).join('');
+
+  const fkSection = document.getElementById('fkSection');
+  if (fks.length) {
+    fkSection.hidden = false;
+    document.getElementById('fkList').innerHTML = fks.map(fk => `
+      <div class="fk-row">
+        <span class="strong">${esc((fk.columns || []).join(', '))}</span>
+        <svg width="14" height="14" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17 8l4 4m0 0l-4 4m4-4H3"/></svg>
+        <span style="color:var(--accent-text);">${esc(fk.referred_table)}(${esc((fk.referred_columns || []).join(', '))})</span>
+      </div>`).join('');
+  } else {
+    fkSection.hidden = true;
+  }
+
+  filterTables();
+  if (window.innerWidth <= 900) detail.scrollIntoView({ behavior: 'smooth', block: 'start' });
+}
+
+async function previewTable(name) {
+  const btn = document.getElementById('previewBtn');
+  setButtonLoading(btn, true, 'Loading…');
+  let result;
+  try {
+    result = await apiJson(`/api/schema/${activeConnId}/preview/${encodeURIComponent(name)}`);
+  } catch (e) {
+    return;
+  } finally {
+    setButtonLoading(btn, false);
+  }
+  const data = result.data;
+  if (!result.ok || data.error) { showToast(data.error || data.message || 'Could not load preview', 'error'); return; }
+  if (name !== selectedTable) return;
+
+  const section = document.getElementById('previewSection');
+  section.hidden = false;
+  const rows = data.rows || [], cols = data.columns || [];
+  document.getElementById('previewWrap').hidden = !rows.length;
+  document.getElementById('previewEmpty').hidden = rows.length > 0;
+  document.getElementById('previewHead').innerHTML = `<tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr>`;
+  document.getElementById('previewBody').innerHTML = rows.map(row =>
+    `<tr>${row.map(cell => cell === null ? '<td class="null">null</td>' : `<td>${esc(cell)}</td>`).join('')}</tr>`).join('');
+  motionAnimate(section, { opacity: [0, 1], y: [6, 0] }, { duration: 0.25 });
+  section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+</script>
+{% endblock %}

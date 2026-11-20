@@ -1,0 +1,15 @@
+flask==3.0.3
+flask-cors==4.0.1
+flask-sqlalchemy==3.1.1
+flask-login==0.6.3
+flask-bcrypt==1.0.1
+cryptography==43.0.1
+google-generativeai==0.7.2
+psycopg2-binary==2.9.9
+PyMySQL==1.1.1
+sqlalchemy==2.0.31
+numpy==1.26.4
+scikit-learn==1.5.1
+openpyxl==3.1.5
+reportlab==4.2.2
+python-dotenv==1.0.1

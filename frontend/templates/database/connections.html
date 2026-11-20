@@ -1,0 +1,320 @@
+{% extends 'base.html' %}
+{% block title %}Connections · NeuroSQL{% endblock %}
+{% block head %}
+<style>
+  .conn-card { display: flex; align-items: center; gap: 16px; padding: 16px 20px; }
+  .conn-card.is-active { border-color: var(--success-border); }
+  .conn-type { width: 44px; height: 44px; border-radius: 11px; display: grid; place-items: center; }
+  .conn-name { font-size: 15px; font-weight: 600; color: var(--text); }
+  .conn-detail { font-size: 12.5px; color: var(--text-3); margin-top: 3px; word-break: break-all; }
+  .conn-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+  .form-row { display: grid; grid-template-columns: 2fr 1fr; gap: 12px; }
+  .form-row.even { grid-template-columns: 1fr 1fr; }
+  @media (max-width: 640px) {
+    .conn-card { flex-wrap: wrap; }
+    .conn-actions { width: 100%; justify-content: flex-end; }
+    .form-row, .form-row.even { grid-template-columns: 1fr; }
+    #addModal .option-grid { grid-template-columns: 1fr !important; }
+  }
+</style>
+{% endblock %}
+{% block body %}
+{% include 'layout/sidebar.html' %}
+<main class="page">
+  <div class="page-inner">
+    <div class="page-header">
+      <div>
+        <p class="eyebrow">Database</p>
+        <h1 class="page-title">Connections</h1>
+        <p class="page-subtitle">Databases NeuroSQL can query. The active one is used by default.</p>
+      </div>
+      <div class="page-actions">
+        <button type="button" class="btn btn-primary" onclick="openModal()">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"/></svg>
+          Add connection
+        </button>
+      </div>
+    </div>
+
+    <div id="connectionsList" class="stack">
+      <div class="card"><div class="loading-row"><span class="spinner"></span>Loading connections…</div></div>
+    </div>
+  </div>
+</main>
+
+<!-- Add connection modal -->
+<div id="addModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="addModalTitle">
+  <form id="addConnForm" class="modal" novalidate>
+    <div class="modal-header">
+      <div>
+        <h2 class="modal-title" id="addModalTitle">New connection</h2>
+        <p class="modal-desc">Connect a MySQL, PostgreSQL or SQLite database.</p>
+      </div>
+      <button type="button" class="btn-icon" aria-label="Close" onclick="closeModal()">
+        <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg>
+      </button>
+    </div>
+    <div class="modal-body stack">
+      <div class="field">
+        <label class="label" for="connName">Connection name</label>
+        <input type="text" id="connName" required placeholder="e.g. Local MySQL" class="input" autofocus />
+      </div>
+
+      <div class="field">
+        <span class="label">Database type</span>
+        <div class="option-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+          <button type="button" id="mysqlBtn" class="option selected" onclick="selectDbType('mysql')">
+            <span class="option-title">MySQL</span><span class="option-desc">Port 3306</span>
+          </button>
+          <button type="button" id="pgBtn" class="option" onclick="selectDbType('postgresql')">
+            <span class="option-title">PostgreSQL</span><span class="option-desc">Port 5432</span>
+          </button>
+          <button type="button" id="sqliteBtn" class="option" onclick="selectDbType('sqlite')">
+            <span class="option-title">SQLite</span><span class="option-desc">Local file</span>
+          </button>
+        </div>
+      </div>
+
+      <div id="serverFields" class="form-row">
+        <div class="field">
+          <label class="label" for="dbHost">Host</label>
+          <input type="text" id="dbHost" placeholder="127.0.0.1" class="input" />
+        </div>
+        <div class="field">
+          <label class="label" for="dbPort">Port</label>
+          <input type="number" id="dbPort" placeholder="3306" class="input" min="1" max="65535" />
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="label" id="dbNameLabel" for="dbName">Database name</label>
+        <input type="text" id="dbName" placeholder="mydb" class="input" />
+        <p id="dbNameHint" class="hint" hidden>Absolute or relative path to a <code>.db</code> / <code>.sqlite</code> file. It will be created if it doesn't exist.</p>
+      </div>
+
+      <div id="credFields" class="form-row even">
+        <div class="field">
+          <label class="label" for="dbUser">Username</label>
+          <input type="text" id="dbUser" placeholder="root" class="input" autocomplete="off" />
+        </div>
+        <div class="field">
+          <label class="label" for="dbPass">Password</label>
+          <input type="password" id="dbPass" placeholder="••••••••" class="input" autocomplete="new-password" />
+        </div>
+      </div>
+
+      <div id="connError" class="alert alert-error" hidden></div>
+      <div id="connOk" class="alert alert-success" hidden></div>
+    </div>
+    <div class="modal-footer">
+      <button type="button" class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button type="button" class="btn btn-secondary" id="testConnBtn" onclick="testConnection()">Test connection</button>
+      <button type="submit" class="btn btn-primary" id="addConnBtn">Save &amp; connect</button>
+    </div>
+  </form>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+let selectedDbType = 'mysql';
+let inFlight = false;
+const DB_BTN = { mysql: 'mysqlBtn', postgresql: 'pgBtn', sqlite: 'sqliteBtn' };
+const DB_META = {
+  mysql:      { label: 'MySQL',      tone: 'tone-accent' },
+  postgresql: { label: 'PostgreSQL', tone: 'tone-neutral' },
+  sqlite:     { label: 'SQLite',     tone: 'tone-success' }
+};
+const DB_ICON = {
+  mysql: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 7c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zm0 0v10c0 1.66 3.58 3 8 3s8-1.34 8-3V7M4 12c0 1.66 3.58 3 8 3s8-1.34 8-3"/>',
+  postgresql: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 12h14M5 12a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v4a2 2 0 01-2 2M5 12a2 2 0 00-2 2v4a2 2 0 002 2h14a2 2 0 002-2v-4a2 2 0 00-2-2m-2-4h.01M17 16h.01"/>',
+  sqlite: '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M7 21h10a2 2 0 002-2V9.41a1 1 0 00-.29-.7l-5.42-5.42A1 1 0 0012.59 3H7a2 2 0 00-2 2v14a2 2 0 002 2zM9 13h6m-6 4h6"/>'
+};
+
+document.getElementById('dbPort').value = '3306';
+document.addEventListener('DOMContentLoaded', loadConnections);
+document.getElementById('addModal').addEventListener('modal-dismiss', resetForm);
+
+function selectDbType(type) {
+  selectedDbType = type;
+  const isSqlite = type === 'sqlite';
+  document.getElementById('serverFields').hidden = isSqlite;
+  document.getElementById('credFields').hidden = isSqlite;
+  if (!isSqlite) document.getElementById('dbPort').value = type === 'mysql' ? '3306' : '5432';
+  document.getElementById('dbNameLabel').textContent = isSqlite ? 'Database file path' : 'Database name';
+  document.getElementById('dbName').placeholder = isSqlite ? 'data/app.db' : 'mydb';
+  document.getElementById('dbNameHint').hidden = !isSqlite;
+  for (const [t, id] of Object.entries(DB_BTN)) {
+    document.getElementById(id).classList.toggle('selected', t === type);
+  }
+  clearMessages();
+}
+
+function openModal() { resetForm(); showModal('addModal'); }
+function closeModal() { if (inFlight) return; hideModal('addModal'); resetForm(); }
+
+function resetForm() {
+  document.getElementById('addConnForm').reset();
+  selectDbType('mysql');
+  clearMessages();
+}
+function clearMessages() {
+  document.getElementById('connError').hidden = true;
+  document.getElementById('connOk').hidden = true;
+}
+function showError(msg) {
+  const el = document.getElementById('connError');
+  el.textContent = msg; el.hidden = false;
+  document.getElementById('connOk').hidden = true;
+}
+
+function dbDetail(c) {
+  if (c.db_type === 'sqlite') return (c.database || '').split(/[\\/]/).pop() || c.database;
+  return `${c.host}:${c.port} / ${c.database}`;
+}
+
+async function loadConnections() {
+  const el = document.getElementById('connectionsList');
+  const { ok, data } = await apiJson('/api/connections');
+  if (!ok || !Array.isArray(data)) {
+    el.innerHTML = `<div class="card"><div class="empty-state"><p class="title">Couldn't load connections</p><p class="desc">${esc(data && (data.message || data.error) || 'Please try again.')}</p><button class="btn btn-secondary btn-sm" onclick="loadConnections()">Retry</button></div></div>`;
+    return;
+  }
+  if (!data.length) {
+    el.innerHTML = `<div class="card"><div class="empty-state">
+      <span class="icon-tile tone-accent"><svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">${DB_ICON.mysql}</svg></span>
+      <p class="title">No connections yet</p>
+      <p class="desc">Add a MySQL, PostgreSQL or SQLite database to start asking questions about your data.</p>
+      <button class="btn btn-primary btn-sm" onclick="openModal()">Add connection</button></div></div>`;
+    return;
+  }
+  el.innerHTML = data.map(c => {
+    const meta = DB_META[c.db_type] || { label: c.db_type, tone: 'tone-neutral' };
+    return `
+    <div class="card conn-card ${c.is_active ? 'is-active' : ''}">
+      <span class="conn-type ${meta.tone}" title="${esc(meta.label)}">
+        <svg width="20" height="20" fill="none" stroke="currentColor" viewBox="0 0 24 24">${DB_ICON[c.db_type] || DB_ICON.mysql}</svg>
+      </span>
+      <div class="grow">
+        <div class="row" style="gap:8px;flex-wrap:wrap;">
+          <span class="conn-name">${esc(c.name)}</span>
+          <span class="badge badge-neutral">${esc(meta.label)}</span>
+          ${c.is_active ? '<span class="badge badge-success">Active</span>' : ''}
+        </div>
+        <div class="conn-detail mono">${esc(dbDetail(c))}</div>
+      </div>
+      <div class="conn-actions">
+        ${c.is_active ? '' : `<button type="button" class="btn btn-secondary btn-sm" onclick="activateConn(${Number(c.id)}, this)">Activate</button>`}
+        <a class="btn btn-secondary btn-sm" href="/schema-explorer?conn=${Number(c.id)}">Explore</a>
+        <button type="button" class="btn-icon danger" aria-label="Delete connection" data-tooltip="Delete" onclick="deleteConn(${Number(c.id)})">
+          <svg width="16" height="16" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.87 12.14A2 2 0 0116.14 21H7.86a2 2 0 01-2-1.86L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+        </button>
+      </div>
+    </div>`;
+  }).join('');
+  window._connections = data;
+}
+
+function readPayload() {
+  const payload = {
+    name: document.getElementById('connName').value.trim(),
+    db_type: selectedDbType,
+    database: document.getElementById('dbName').value.trim()
+  };
+  if (selectedDbType !== 'sqlite') {
+    payload.host = document.getElementById('dbHost').value.trim();
+    payload.port = document.getElementById('dbPort').value;
+    payload.username = document.getElementById('dbUser').value.trim();
+    payload.password = document.getElementById('dbPass').value;
+  }
+  return payload;
+}
+
+function validate(payload, requireName) {
+  if (requireName && !payload.name) return 'Give the connection a name.';
+  if (payload.db_type !== 'sqlite') {
+    if (!payload.host) return 'Enter the host (e.g. 127.0.0.1).';
+    if (!payload.port) return 'Enter the port.';
+  }
+  if (!payload.database) return payload.db_type === 'sqlite' ? 'Enter the database file path.' : 'Enter the database name.';
+  if (payload.db_type !== 'sqlite' && !payload.username) return 'Enter the username.';
+  return null;
+}
+
+function setBusy(busy) {
+  inFlight = busy;
+  document.getElementById('testConnBtn').disabled = busy;
+  document.getElementById('addConnBtn').disabled = busy;
+}
+
+async function testConnection() {
+  if (inFlight) return;
+  clearMessages();
+  const payload = readPayload();
+  const problem = validate({ ...payload, name: payload.name || 'test' }, false);
+  if (problem) { showError(problem); return; }
+  if (!payload.name) payload.name = 'test';
+  const btn = document.getElementById('testConnBtn');
+  setBusy(true); setButtonLoading(btn, true, 'Testing…');
+  try {
+    const { data } = await apiJson('/api/connections/test', { method: 'POST', body: JSON.stringify(payload) });
+    if (data.success) {
+      const ok = document.getElementById('connOk');
+      ok.textContent = 'Connection successful. You can save it now.'; ok.hidden = false;
+    } else {
+      showError(data.message || 'Connection failed.');
+    }
+  } catch (e) { showError('Could not reach the server.'); }
+  finally { setButtonLoading(btn, false); setBusy(false); }
+}
+
+document.getElementById('addConnForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (inFlight) return;   // guards against double-submit creating duplicate rows
+  clearMessages();
+  const payload = readPayload();
+  const problem = validate(payload, true);
+  if (problem) { showError(problem); return; }
+  const btn = document.getElementById('addConnBtn');
+  setBusy(true); setButtonLoading(btn, true, 'Connecting…');
+  try {
+    const { data } = await apiJson('/api/connections', { method: 'POST', body: JSON.stringify(payload) });
+    if (data.success) {
+      setButtonLoading(btn, false); setBusy(false);
+      hideModal('addModal'); resetForm();
+      showToast(`Connected to ${payload.name}`, 'success');
+      loadConnections();
+      return;
+    }
+    showError(data.message || 'Could not connect.');
+  } catch (e) { showError('Could not reach the server.'); }
+  setButtonLoading(btn, false); setBusy(false);
+});
+
+async function activateConn(id, btn) {
+  setButtonLoading(btn, true, 'Activating…');
+  try {
+    const { data } = await apiJson(`/api/connections/${id}/activate`, { method: 'POST' });
+    if (data.success) {
+      showToast(`${data.connection ? data.connection.name : 'Connection'} is now active`, 'success');
+      loadConnections();
+      return;
+    }
+    reportError(data, 'Could not activate this connection');
+  } catch (e) { /* toast already shown by apiFetch */ }
+  setButtonLoading(btn, false);
+}
+
+async function deleteConn(id) {
+  const conn = (window._connections || []).find(c => c.id === id);
+  const ok = await confirmAction({
+    title: 'Delete connection?',
+    message: `"${conn ? conn.name : 'This connection'}" will be removed from NeuroSQL, along with any shares of it. Your database itself is not affected.`,
+    confirmText: 'Delete'
+  });
+  if (!ok) return;
+  const { data } = await apiJson(`/api/connections/${id}`, { method: 'DELETE' });
+  if (data.success) { showToast('Connection deleted', 'info'); loadConnections(); }
+  else reportError(data, 'Could not delete the connection');
+}
+</script>
+{% endblock %}
