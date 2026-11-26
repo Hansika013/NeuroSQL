@@ -23,6 +23,7 @@ def _serialise(c: DatabaseConnection) -> dict:
         'id': c.id, 'name': c.name, 'db_type': c.db_type,
         'host': c.host, 'port': c.port, 'database': c.database,
         'username': c.username, 'is_active': c.is_active,
+        'via_bridge': bool(getattr(c, 'via_bridge', False)),
         'created_at': c.created_at.isoformat() if c.created_at else None
     }
 
@@ -70,6 +71,11 @@ def _read_connection_payload(data, partial=False):
         values['password'] = data['password'] or ''
     elif not partial:
         values['password'] = ''
+
+    if 'via_bridge' in data:
+        values['via_bridge'] = bool(data['via_bridge'])
+    elif not partial:
+        values['via_bridge'] = False
 
     for field in ('name', 'host', 'database', 'username'):
         if field in values:
@@ -131,7 +137,9 @@ def test_connection_route():
         return jsonify({'success': False, 'message': error}), 400
     result = test_connection(values['db_type'], values['host'], values['port'],
                              values['database'], values['username'],
-                             values['password'])
+                             values['password'],
+                             via_bridge=values.get('via_bridge', False),
+                             bridge_user_id=current_user.id)
     return jsonify(result), (200 if result['success'] else 400)
 
 
@@ -146,7 +154,9 @@ def add_connection():
     # longer inserts-then-deletes and burns a primary key.
     probe = test_connection(values['db_type'], values['host'], values['port'],
                             values['database'], values['username'],
-                            values['password'])
+                            values['password'],
+                            via_bridge=values.get('via_bridge', False),
+                            bridge_user_id=current_user.id)
     if not probe['success']:
         return jsonify({'success': False, 'message': probe['message']}), 400
 
@@ -182,15 +192,16 @@ def update_connection(conn_id):
         return jsonify({'success': False, 'message': error}), 400
 
     merged = {
-        'db_type':  values.get('db_type',  conn.db_type),
-        'host':     values.get('host',     conn.host),
-        'port':     values.get('port',     conn.port),
-        'database': values.get('database', conn.database),
-        'username': values.get('username', conn.username),
+        'db_type':    values.get('db_type',    conn.db_type),
+        'host':       values.get('host',       conn.host),
+        'port':       values.get('port',       conn.port),
+        'database':   values.get('database',   conn.database),
+        'username':   values.get('username',   conn.username),
         # An omitted password means "keep the stored one".
-        'password': values.get('password', conn.password),
+        'password':   values.get('password',   conn.password),
+        'via_bridge': values.get('via_bridge', bool(getattr(conn, 'via_bridge', False))),
     }
-    probe = test_connection(**merged)
+    probe = test_connection(**merged, bridge_user_id=conn.user_id)
     if not probe['success']:
         return jsonify({'success': False, 'message': probe['message']}), 400
 
@@ -214,7 +225,9 @@ def update_connection(conn_id):
 def activate_connection(conn_id):
     conn = _owned(conn_id)
     result = connect_database(conn.id, conn.db_type, conn.host, conn.port,
-                              conn.database, conn.username, conn.password)
+                              conn.database, conn.username, conn.password,
+                              via_bridge=bool(getattr(conn, 'via_bridge', False)),
+                              bridge_user_id=conn.user_id)
     if not result['success']:
         return jsonify({'success': False, 'message': result['message']}), 400
 

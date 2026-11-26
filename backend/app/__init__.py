@@ -77,6 +77,7 @@ def create_app():
         return redirect(url_for('auth.login'))
 
     from app.routes.auth               import auth_bp
+    from app.routes.bridge             import bridge_bp
     from app.routes.dashboard          import dashboard_bp
     from app.routes.database           import database_bp
     from app.routes.query              import query_bp
@@ -88,9 +89,9 @@ def create_app():
     from app.routes.shared_connections import shared_connections_bp
     from app.routes.tags               import tags_bp
 
-    for blueprint in (auth_bp, dashboard_bp, database_bp, query_bp, history_bp,
-                      export_bp, saved_queries_bp, bookmarks_bp, settings_bp,
-                      shared_connections_bp, tags_bp):
+    for blueprint in (auth_bp, bridge_bp, dashboard_bp, database_bp, query_bp,
+                      history_bp, export_bp, saved_queries_bp, bookmarks_bp,
+                      settings_bp, shared_connections_bp, tags_bp):
         app.register_blueprint(blueprint)
 
     _register_error_handlers(app)
@@ -101,6 +102,7 @@ def create_app():
         # Flask instance.
         from app import models  # noqa: F401  (ensure every table is registered)
         db.create_all()
+        _ensure_schema_columns()
 
         # Ship a self-contained SQLite sample so a fresh install has something
         # to query without a MySQL/PostgreSQL server on hand.
@@ -111,6 +113,20 @@ def create_app():
             app.logger.exception('Could not build the sample database')
 
     return app
+
+
+def _ensure_schema_columns():
+    """Add new columns to pre-existing tables created before this release."""
+    from sqlalchemy import inspect, text
+    inspector = inspect(db.engine)
+    if 'database_connection' in inspector.get_table_names():
+        cols = {c['name'] for c in inspector.get_columns('database_connection')}
+        if 'via_bridge' not in cols:
+            with db.engine.begin() as conn:
+                conn.execute(text(
+                    'ALTER TABLE database_connection '
+                    'ADD COLUMN via_bridge BOOLEAN NOT NULL DEFAULT FALSE'
+                ))
 
 
 def _wants_json() -> bool:

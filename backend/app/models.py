@@ -40,6 +40,7 @@ class DatabaseConnection(db.Model):
     _password  = db.Column('password', db.String(512), nullable=False)
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
     is_active  = db.Column(db.Boolean,  default=False)
+    via_bridge = db.Column(db.Boolean,  default=False, nullable=False)
 
     @property
     def password(self):
@@ -173,3 +174,32 @@ class QueryTagLink(db.Model):
     created_at = db.Column(db.DateTime, default=datetime.utcnow)
 
     __table_args__ = (db.UniqueConstraint('query_id', 'tag_id', name='uq_tag_link'),)
+
+
+# ─────────────────────────────────────────────
+# 11. BridgeAgent  — per-user local DB relay agent
+# ─────────────────────────────────────────────
+class BridgeAgent(db.Model):
+    id           = db.Column(db.Integer, primary_key=True)
+    user_id      = db.Column(db.Integer, db.ForeignKey('user.id'), unique=True, nullable=False)
+    token_hash   = db.Column(db.String(64), unique=True, nullable=False)
+    device_name  = db.Column(db.String(120), nullable=True)
+    last_seen_at = db.Column(db.DateTime, nullable=True)
+    created_at   = db.Column(db.DateTime, default=datetime.utcnow)
+
+    jobs = db.relationship('BridgeJob', backref='agent', lazy=True,
+                           cascade='all, delete-orphan')
+
+
+# ─────────────────────────────────────────────
+# 12. BridgeJob  — queued DB operation for a BridgeAgent
+# ─────────────────────────────────────────────
+class BridgeJob(db.Model):
+    id           = db.Column(db.Integer, primary_key=True)
+    agent_id     = db.Column(db.Integer, db.ForeignKey('bridge_agent.id'), nullable=False)
+    action       = db.Column(db.String(20), nullable=False)   # test | schema | preview | execute
+    payload_json = db.Column(db.Text, nullable=False)
+    status       = db.Column(db.String(20), default='pending', nullable=False)  # pending | running | done | error
+    result_json  = db.Column(db.Text, nullable=True)
+    created_at   = db.Column(db.DateTime, default=datetime.utcnow)
+    updated_at   = db.Column(db.DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)

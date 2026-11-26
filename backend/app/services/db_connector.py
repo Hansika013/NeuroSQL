@@ -10,6 +10,34 @@ from sqlalchemy.exc import SQLAlchemyError
 
 _active_engines: Dict[int, Any] = {}
 
+
+class BridgeEngine:
+    """Lightweight marker representing a DB accessed via a user's Local Bridge."""
+
+    def __init__(self, connection_id: int, user_id: int, db_type: str,
+                 host: str, port: int, database: str, username: str, password: str):
+        self.connection_id = connection_id
+        self.user_id = user_id
+        self.db_type = db_type
+        self.host = host
+        self.port = port
+        self.database = database
+        self.username = username
+        self.password = password
+
+    def to_payload(self) -> Dict[str, Any]:
+        return {
+            'db_type': self.db_type,
+            'host': self.host,
+            'port': self.port,
+            'database': self.database,
+            'username': self.username,
+            'password': self.password,
+        }
+
+    def dispose(self):
+        return None
+
 SUPPORTED_DB_TYPES = ('mysql', 'postgresql', 'sqlite')
 
 # Database types that need network coordinates and credentials. SQLite is a
@@ -113,7 +141,23 @@ def _open_verified_engine(db_type: str, host: str, port: int, database: str,
 
 
 def connect_database(connection_id: int, db_type: str, host: str, port: int,
-                     database: str, username: str, password: str) -> Dict[str, Any]:
+                     database: str, username: str, password: str,
+                     via_bridge: bool = False,
+                     bridge_user_id: Optional[int] = None) -> Dict[str, Any]:
+    if via_bridge:
+        from app.services.bridge_service import dispatch_job
+        if not bridge_user_id:
+            return {"success": False, "message": "Missing bridge owner."}
+        proxy = BridgeEngine(connection_id, bridge_user_id, db_type, host, port,
+                             database, username, password)
+        result = dispatch_job(bridge_user_id, 'test', proxy.to_payload())
+        if not result.get('success'):
+            return {"success": False,
+                    "message": result.get('message') or result.get('error') or 'Bridge connection failed'}
+        disconnect_database(connection_id)
+        _active_engines[connection_id] = proxy
+        return {"success": True, "message": result.get('message', 'Connected successfully')}
+
     try:
         engine = _open_verified_engine(
             db_type, host, port, database, username, password,
@@ -129,8 +173,27 @@ def connect_database(connection_id: int, db_type: str, host: str, port: int,
 
 
 def test_connection(db_type: str, host: str, port: int, database: str,
-                    username: str, password: str) -> Dict[str, Any]:
+                    username: str, password: str,
+                    via_bridge: bool = False,
+                    bridge_user_id: Optional[int] = None) -> Dict[str, Any]:
     """Validate credentials without registering a persistent engine."""
+    if via_bridge:
+        from app.services.bridge_service import dispatch_job
+        if not bridge_user_id:
+            return {"success": False, "message": "Missing bridge owner."}
+        result = dispatch_job(bridge_user_id, 'test', {
+            'db_type': db_type,
+            'host': host,
+            'port': port,
+            'database': database,
+            'username': username,
+            'password': password,
+        })
+        return {
+            'success': bool(result.get('success')),
+            'message': result.get('message') or result.get('error') or 'Bridge test failed',
+        }
+
     engine = None
     try:
         engine = _open_verified_engine(
@@ -169,6 +232,16 @@ def resolve_engine(conn) -> Optional[Any]:
     """
     if conn is None:
         return None
+    if getattr(conn, 'via_bridge', False):
+        from app.models import BridgeAgent
+        from app.services.bridge_service import is_agent_online
+        agent = BridgeAgent.query.filter_by(user_id=conn.user_id).first()
+        if not is_agent_online(agent):
+            return None
+        proxy = BridgeEngine(conn.id, conn.user_id, conn.db_type, conn.host,
+                             conn.port, conn.database, conn.username, conn.password)
+        _active_engines[conn.id] = proxy
+        return proxy
     engine = _active_engines.get(conn.id)
     if engine is not None:
         return engine
@@ -202,6 +275,12 @@ def extract_schema(connection_id: int, engine=None) -> Dict[str, Any]:
     engine = engine or get_engine(connection_id)
     if not engine:
         return {"error": "No active connection"}
+    if isinstance(engine, BridgeEngine):
+        from app.services.bridge_service import dispatch_job
+        res = dispatch_job(engine.user_id, 'schema', engine.to_payload())
+        if isinstance(res, dict) and res.get('success') is False and 'error' not in res:
+            return {"error": res.get('message') or 'Failed to read schema via Local Bridge'}
+        return res
     try:
         inspector = inspect(engine)
         schema = {}
@@ -254,6 +333,15 @@ def preview_table(connection_id: int, table_name: str, limit: int = 10,
         return {"error": "No active connection"}
     if not _IDENTIFIER_RE.match(table_name or ''):
         return {"error": "Invalid table name"}
+    if isinstance(engine, BridgeEngine):
+        from app.services.bridge_service import dispatch_job
+        payload = {**engine.to_payload(),
+                   'table_name': table_name,
+                   'limit': max(1, min(int(limit), 1000))}
+        res = dispatch_job(engine.user_id, 'preview', payload)
+        if isinstance(res, dict) and res.get('success') is False and 'error' not in res:
+            return {"error": res.get('message') or 'Failed to preview table via Local Bridge'}
+        return res
     try:
         inspector = inspect(engine)
         known = set(inspector.get_table_names())
@@ -295,6 +383,10 @@ def execute_query(connection_id: int, sql: str, engine=None,
     engine = engine or get_engine(connection_id)
     if not engine:
         return {"success": False, "error": "No active connection"}
+    if isinstance(engine, BridgeEngine):
+        from app.services.bridge_service import dispatch_job
+        payload = {**engine.to_payload(), 'sql': sql, 'max_rows': max_rows}
+        return dispatch_job(engine.user_id, 'execute', payload)
     start = time.time()
     try:
         with engine.connect() as conn:
