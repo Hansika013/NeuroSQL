@@ -7,6 +7,7 @@ from flask_login import LoginManager
 from flask_sqlalchemy import SQLAlchemy
 from dotenv import load_dotenv
 from werkzeug.exceptions import HTTPException
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 BASE_DIR = os.path.abspath(os.path.dirname(os.path.dirname(__file__)))
 FRONTEND_DIR = os.path.normpath(os.path.join(BASE_DIR, '..', 'frontend'))
@@ -21,6 +22,17 @@ login_manager = LoginManager()
 bcrypt = Bcrypt()
 
 
+def _database_uri() -> str:
+    """Resolve SQLALCHEMY_DATABASE_URI and normalize legacy postgres:// URLs."""
+    uri = (os.getenv('DATABASE_URL') or '').strip()
+    if not uri:
+        return 'sqlite:///neurosql.db'
+    # SQLAlchemy 2.0 requires 'postgresql://' rather than 'postgres://'.
+    if uri.startswith('postgres://'):
+        return 'postgresql://' + uri[len('postgres://'):]
+    return uri
+
+
 def create_app():
     app = Flask(
         __name__,
@@ -28,11 +40,17 @@ def create_app():
         static_folder=os.path.join(FRONTEND_DIR, 'static'),
         instance_path=os.path.join(BASE_DIR, 'instance'),
     )
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
+    db_uri = _database_uri()
     app.config['SECRET_KEY'] = os.getenv('SECRET_KEY', 'dev-secret-key')
-    app.config['SQLALCHEMY_DATABASE_URI'] = os.getenv(
-        'DATABASE_URL', 'sqlite:///neurosql.db')
+    app.config['SQLALCHEMY_DATABASE_URI'] = db_uri
     app.config['SQLALCHEMY_TRACK_MODIFICATIONS'] = False
+    if not db_uri.startswith('sqlite'):
+        app.config['SQLALCHEMY_ENGINE_OPTIONS'] = {
+            'pool_pre_ping': True,
+            'pool_recycle': 300,
+        }
     app.config['JSON_SORT_KEYS'] = False
     app.config['MAX_CONTENT_LENGTH'] = 16 * 1024 * 1024
 

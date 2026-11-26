@@ -1,5 +1,6 @@
 import os
 import re
+import ssl
 import time
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote_plus
@@ -42,27 +43,82 @@ def get_connection_url(db_type: str, host: str, port: int, database: str,
     raise ValueError(f"Unsupported database type: {db_type}")
 
 
-def _connect_args(db_type: str) -> Dict[str, Any]:
+def _connect_args(db_type: str, *, include_pg_options: bool = True,
+                  mysql_ssl: Any = None) -> Dict[str, Any]:
     if db_type == 'sqlite':
         # The dev server is threaded; without this a connection opened on one
         # worker thread raises "SQLite objects created in a thread can only be
         # used in that same thread" when the pool hands it to another.
         return {"check_same_thread": False}
     if db_type == 'mysql':
-        return {"connect_timeout": 10}
-    # psycopg2 spells it the same way but also wants a statement timeout so a
-    # runaway query cannot pin a worker forever.
-    return {"connect_timeout": 10, "options": "-c statement_timeout=30000"}
+        args: Dict[str, Any] = {"connect_timeout": 10}
+        if mysql_ssl is not None:
+            args["ssl"] = mysql_ssl
+        return args
+    # psycopg2 wants a statement timeout so a runaway query cannot pin a worker
+    # forever, though pooled hosts (e.g. Neon/PgBouncer) may reject startup options.
+    args = {"connect_timeout": 10}
+    if include_pg_options:
+        args["options"] = "-c statement_timeout=30000"
+    return args
+
+
+def _connect_arg_candidates(db_type: str) -> List[Dict[str, Any]]:
+    """Return ordered connect_args to try for a database type."""
+    if db_type == 'postgresql':
+        return [
+            _connect_args(db_type, include_pg_options=True),
+            _connect_args(db_type, include_pg_options=False),
+        ]
+    if db_type == 'mysql':
+        return [
+            _connect_args(db_type),
+            _connect_args(db_type, mysql_ssl=ssl.create_default_context()),
+            _connect_args(db_type, mysql_ssl={"check_hostname": False}),
+        ]
+    return [_connect_args(db_type)]
+
+
+def _should_retry_connect(db_type: str, exc: Exception, attempt: int) -> bool:
+    msg = str(exc).lower()
+    if db_type == 'postgresql':
+        return 'statement_timeout' in msg or 'unsupported startup parameter' in msg
+    if db_type == 'mysql':
+        if attempt == 0:
+            return ('secure transport' in msg or '3159' in msg
+                    or 'ssl' in msg or 'tls' in msg)
+        return 'certificate' in msg or 'verify failed' in msg or 'self-signed' in msg
+    return False
+
+
+def _open_verified_engine(db_type: str, host: str, port: int, database: str,
+                          username: str, password: str, **engine_kwargs):
+    """Create a SQLAlchemy engine and verify connectivity with SELECT 1."""
+    url = get_connection_url(db_type, host, port, database, username, password)
+    candidates = _connect_arg_candidates(db_type)
+    last_exc: Optional[Exception] = None
+    for idx, c_args in enumerate(candidates):
+        engine = create_engine(url, connect_args=c_args, **engine_kwargs)
+        try:
+            with engine.connect() as conn:
+                conn.execute(text("SELECT 1"))
+            return engine
+        except Exception as exc:
+            engine.dispose()
+            last_exc = exc
+            if idx + 1 >= len(candidates) or not _should_retry_connect(db_type, exc, idx):
+                raise
+    assert last_exc is not None
+    raise last_exc
 
 
 def connect_database(connection_id: int, db_type: str, host: str, port: int,
                      database: str, username: str, password: str) -> Dict[str, Any]:
     try:
-        url = get_connection_url(db_type, host, port, database, username, password)
-        engine = create_engine(url, pool_pre_ping=True, pool_recycle=1800,
-                               connect_args=_connect_args(db_type))
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
+        engine = _open_verified_engine(
+            db_type, host, port, database, username, password,
+            pool_pre_ping=True, pool_recycle=1800,
+        )
     except Exception as e:
         return {"success": False, "message": _friendly_error(e)}
 
@@ -77,11 +133,10 @@ def test_connection(db_type: str, host: str, port: int, database: str,
     """Validate credentials without registering a persistent engine."""
     engine = None
     try:
-        url = get_connection_url(db_type, host, port, database, username, password)
-        engine = create_engine(url, pool_pre_ping=True,
-                               connect_args=_connect_args(db_type))
-        with engine.connect() as conn:
-            conn.execute(text("SELECT 1"))
+        engine = _open_verified_engine(
+            db_type, host, port, database, username, password,
+            pool_pre_ping=True,
+        )
         return {"success": True, "message": "Connection successful"}
     except Exception as e:
         return {"success": False, "message": _friendly_error(e)}
