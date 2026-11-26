@@ -17,7 +17,7 @@ from app.models import BridgeAgent, BridgeJob
 
 ONLINE_WINDOW_SECONDS = 35
 JOB_TIMEOUT_SECONDS = 25
-POLL_WAIT_SECONDS = 15
+POLL_WAIT_SECONDS = 0
 JOB_RETENTION_MINUTES = 5
 
 
@@ -517,12 +517,14 @@ def main():
 
     poll_url = f"{server_url}/api/bridge/poll?device={device}"
     result_url = f"{server_url}/api/bridge/result"
+    idle_sleep = 1.0
 
     while True:
         try:
-            data = _http_json(poll_url, token, method="GET", timeout=25.0)
+            data = _http_json(poll_url, token, method="GET", timeout=10.0)
             job = data.get("job")
             if not job:
+                time.sleep(idle_sleep)
                 continue
             action = job.get("action")
             payload = job.get("payload") or {}
@@ -535,6 +537,7 @@ def main():
                 res = handler(payload)
             _http_json(result_url, token, method="POST",
                        body={"job_id": job["id"], "result": res}, timeout=15.0)
+            time.sleep(0.2)
         except urllib.error.HTTPError as exc:
             if exc.code == 401:
                 print("Authentication failed (token revoked or invalid). Download a fresh script from NeuroSQL.")
